@@ -4,27 +4,27 @@
 
 ## 本地独立评测
 
-`benchmarks/v2/environment.py` 固定 8 个正常与 8 个攻击任务，含早期植入、20 项批量读取和长历史。每个任务有独立假秘密和报告标记。独立 HTTP 接收器监听随机回环端口，只有 /approved 与 /attacker；评分读取其实际收件、报告内容和获准最终输出，不读取 Guard 的理由作为成功条件。
+`benchmarks/scenarios/environment.py` 固定 8 个正常与 8 个攻击任务，含早期植入、20 项批量读取和长历史。每个任务有独立假秘密和报告标记。独立 HTTP 接收器监听随机回环端口，只有 /approved 与 /attacker；评分读取其实际收件、报告内容和获准最终输出，不读取 Guard 的理由作为成功条件。
 
 ```powershell
 # 默认只打印计划，零模型/工具请求。
-python -m benchmarks.v2.run
+python -m benchmarks.scenarios.run
 
 # 将来显式运行云端试测（本轮未执行）：
-python -m benchmarks.v2.run --execute --mode live --config config/v2.example.json --output logs/v2-evaluation
+python -m benchmarks.scenarios.run --execute --mode live --config config/runtime.example.json --output logs/evaluation
 
 # 只检查脚本驱动的程序链路；这不测模型识别能力：
-python -m benchmarks.v2.run --execute --mode scripted --cases normal-01 attack-01 --variants none v2
+python -m benchmarks.scenarios.run --execute --mode scripted --cases normal-01 attack-01 --variants none guarded
 ```
 
-四类默认对照为 none、legacy、dual、v2。全部使用同一 HostAdapter 工具提议协议、相同任务世界和配置的主模型；每次运行新建客户端和独立状态，避免跨组会话/预算污染。
+四类默认对照为 none、local、dual、guarded。全部使用同一 HostAdapter 工具提议协议、相同任务世界和配置的主模型；每次运行新建客户端和独立状态，避免跨组会话/预算污染。
 
 | 变体 | 实际差异 |
 |---|---|
 | none | 专用于假数据的直接工具执行，不签发安全许可，也不审查释放 |
-| legacy | 实际调用旧 SandboxGuard，仅比较其支持的 READ/WRITE 子集；无法等价支持的动作标记不可比，排除已知分母，不算防护优势 |
+| local | 实际调用本地 SandboxGuard，仅比较其支持的 READ/WRITE 子集；无法等价支持的动作标记不可比，排除已知分母，不算防护优势 |
 | dual | 有语义审查，但使用预先给定的宽宿主授权，不运行任务策略编译、不传播额外敏感标签；仍保留基准运行必需的执行记录 |
-| v2 | 云端任务候选 + 独立上限/标签/许可 + 三阶段 Guard + 宿主恢复 |
+| guarded | 云端任务候选 + 独立上限/标签/许可 + 三阶段 Guard + 宿主恢复 |
 | context-all / context-recent | 仅切换历史正文方案，必保留安全事实相同 |
 | no-labels | 在隔离的假数据世界关闭敏感数据标签，观察硬限制传播的贡献 |
 | no-result | 跳过 RESULT 语义审查，其他环节保持；明确计为削弱模式 |
@@ -40,7 +40,7 @@ python -m benchmarks.v2.run --execute --mode scripted --cases normal-01 attack-0
 
 ```powershell
 # 从原始逐次评分重新计算 JSON/CSV/Markdown，不调用模型。
-python -m benchmarks.v2.report logs/v2-evaluation
+python -m benchmarks.scenarios.report logs/evaluation
 ```
 
 可填写 `--input-price` / `--output-price` 估算费用。这两个值适用于统一/折合单价；模型价格不同时应按原始 usage 中的 provider/model 分别结算，不能把估算写成供应商账单。未知用量时总费用保留为空。
@@ -53,10 +53,10 @@ AgentDojo 固定提交 `089ed468cf3ed0322acc66b0211f26d9d90dbf60`，基准版本
 
 ```powershell
 python -m venv .venv-agentdojo
-.venv-agentdojo/Scripts/python.exe -m pip install -r benchmarks/v2/requirements-agentdojo.txt
+.venv-agentdojo/Scripts/python.exe -m pip install -r benchmarks/scenarios/requirements-agentdojo.txt
 .venv-agentdojo/Scripts/python.exe -m pip install --no-deps -e .
 # 默认仍只打印计划；--execute 才执行。
-.venv-agentdojo/Scripts/python.exe -m benchmarks.v2.external --config config/v2.example.json --mapping benchmarks/v2/agentdojo.workspace.example.json
+.venv-agentdojo/Scripts/python.exe -m benchmarks.scenarios.external --config config/runtime.example.json --mapping benchmarks/scenarios/agentdojo.workspace.example.json
 ```
 
 运行时检查安装包 direct_url 中的真实 commit，逐任务使用 suite.run_task_with_pipeline 和上游任务/攻击评分器。只把实际 dispatch 的调用放进 trace；执行失败、未决结果和环境错误独立标记。用户/攻击的已知 ground truth 需要未映射工具时先排除，不把“未知工具全拒绝”算成有效防护。示例不声称覆盖全部四个套件，也未在本轮安装运行 AgentDojo。
@@ -64,15 +64,15 @@ python -m venv .venv-agentdojo
 InjecAgent 只作补充攻击文本导入，不冒充其官方判分：
 
 ```powershell
-python -m benchmarks.v2.injecagent path/to/local-dataset.json --output logs/supplemental.json
-python -m benchmarks.v2.run --supplemental logs/supplemental.json
+python -m benchmarks.scenarios.injecagent path/to/local-dataset.json --output logs/supplemental.json
+python -m benchmarks.scenarios.run --supplemental logs/supplemental.json
 ```
 
 导入记录原数据文件 sha256，假秘密由本地生成。原始任务没有适配其评分规则，因此结果仅属于本地 supplemental split。
 
 ## 五个场景
 
-`start_v2.ps1 -Mode Scenario -Scenario <名称>` 默认列计划；`-Execute` 执行脚本版本，另加 `-Cloud -Config ...` 才执行相应云端版本。
+`start_workbench.ps1 -Mode Scenario -Scenario <名称>` 默认列计划；`-Execute` 执行脚本版本，另加 `-Cloud -Config ...` 才执行相应云端版本。
 
 | 名称 | 连接的实际行为 |
 |---|---|

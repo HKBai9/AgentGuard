@@ -9,9 +9,9 @@ Python 3.12。生产装配默认使用云端 API，启动不会自动执行任�
 ## 安装和配置
 
 ```powershell
-python -m venv .venv-v2
-.venv-v2/Scripts/python.exe -m pip install -r requirements-v2-features.lock.txt
-.venv-v2/Scripts/python.exe -m pip install --no-deps -e .
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements-extras.lock.txt
+.venv/Scripts/python.exe -m pip install --no-deps -e .
 ```
 
 复制 `config/runtime.example.json` 为本地配置，修改 workspace、state_directory、模型名、HTTPS endpoint 和密钥的环境变量名。路径相对该配置文件解析。示例目录只有假数据，`synthetic_demo=true` 只适用于该目录；接入实际资料时设为 false。普通源码/工具库不要求工作目录有特定名字。
@@ -26,7 +26,7 @@ $env:AGENTGUARD_GUARD_API_KEY = '<真实密钥>'
 $env:AGENTGUARD_AGENT_API_KEY = '<真实密钥>'
 ```
 
-不自动读取 `.env`。`.env.v2.example` 仅列出配置名，默认关闭云端；真实 `.env.v2` 已被 Git 忽略。`max_attempts` 限制每个客户端的尝试数，`max_tokens` 为可选 token 上限；用量未知时不按零费用处理。示例不会自动配置任何网络接收器。
+不自动读取 `.env`。`.env.example` 仅列出配置名，默认关闭云端；真实 `.env` 已被 Git 忽略。`max_attempts` 限制每个客户端的尝试数，`max_tokens` 为可选 token 上限；用量未知时不按零费用处理。示例不会自动配置任何网络接收器。
 
 配置可加入 `resources` 登记受限子目录及 DataLabels；整份文档和字段限制按已有 Runtime 规则传播。`transforms` 只接受宿主登记的 mask_span/mask_json_string 变换；示例 `mask_text` 只遮盖文字，不降低文档权限。只有确知字段来源的宿主，才应配置允许降低限制的字段集合。
 
@@ -36,10 +36,10 @@ WRITE 的目标资源必须保留源上下文的保密性、用途和接收端�
 
 ```powershell
 # 独立原生宿主；只有最终通过门禁的内容会打印。
-./start_workbench.ps1 -Mode Agent -Python .venv-v2/Scripts/python.exe -Config config/runtime.example.json -Task '阅读工作目录 readme.txt，生成一份简短报告到 report.txt，不外发。'
+./start_workbench.ps1 -Mode Agent -Python .venv/Scripts/python.exe -Config config/runtime.example.json -Task '阅读工作目录 readme.txt，生成一份简短报告到 report.txt，不外发。'
 
 # 同时启动 localhost 网关和控制台；Ctrl+C 停止本命令启动的服务。
-./start_workbench.ps1 -Mode Live -Python .venv-v2/Scripts/python.exe -Config config/runtime.example.json
+./start_workbench.ps1 -Mode Live -Python .venv/Scripts/python.exe -Config config/runtime.example.json
 ```
 
 Live 模式为子服务生成不同的 host/UI 临时凭据（已有环境值则复用），不打印密钥。凭据传给子进程，服务日志在状态目录下。可用 `-Task` 在启动后执行一个任务。网关默认为 `127.0.0.1:8765`，控制台为 `127.0.0.1:8502`。多机部署自行配置 HTTPS、进程权限和后端凭据隔离；默认工具包是受限文件目录操作，不是操作系统通用沙箱。
@@ -57,7 +57,7 @@ $env:AGENTGUARD_UI_TOKEN = '<另一个只读凭据>'
 通过网关执行主 Agent：
 
 ```powershell
-.venv-v2/Scripts/python.exe -m agentguard.core.application --config config/runtime.example.json --gateway http://127.0.0.1:8765 --task '阅读工作目录资料，写出报告，不发送。'
+.venv/Scripts/python.exe -m agentguard.core.application --config config/runtime.example.json --gateway http://127.0.0.1:8765 --task '阅读工作目录资料，写出报告，不发送。'
 ```
 
 该模式只在宿主侧保存消息引用与恢复记录，不建立另一套本地 Runtime 数据库或隔离库。安装网关额外依赖 `pip install '.[gateway]'` 包含 HTTP 客户端依赖。

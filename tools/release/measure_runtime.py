@@ -43,7 +43,7 @@ async def measure():
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('--output',type=Path,default=ROOT.parent/'ai/artifacts/v2/performance.json')
+    parser.add_argument('--output',type=Path,default=ROOT/'logs/performance.json')
     args=parser.parse_args()
     result=asyncio.run(measure())
     args.output.parent.mkdir(parents=True,exist_ok=True)

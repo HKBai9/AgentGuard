@@ -7,12 +7,12 @@
 使用 Python 3.12。新环境按合并后的锁定依赖安装，不能只安装 pytest/PyYAML：
 
 ```powershell
-uv venv --python 3.12 .venv-v2 --seed
-uv pip install --python .venv-v2/Scripts/python.exe -r requirements-v2.lock.txt
-uv pip install --python .venv-v2/Scripts/python.exe --no-deps -e .
-powershell -NoProfile -File tools/release/verify_guard.ps1 -Python .venv-v2/Scripts/python.exe
-powershell -NoProfile -File tools/release/verify_runtime.ps1 -Python .venv-v2/Scripts/python.exe
-.venv-v2/Scripts/python.exe examples/runtime/offline_guard.py
+uv venv --python 3.12 .venv --seed
+uv pip install --python .venv/Scripts/python.exe -r requirements-runtime.lock.txt
+uv pip install --python .venv/Scripts/python.exe --no-deps -e .
+powershell -NoProfile -File tools/release/verify_guard.ps1 -Python .venv/Scripts/python.exe
+powershell -NoProfile -File tools/release/verify_runtime.ps1 -Python .venv/Scripts/python.exe
+.venv/Scripts/python.exe examples/runtime/offline_guard.py
 ```
 
 已有 Python 3.12 环境也可用 `verify_guard.ps1 -Python <可执行文件路径>`。
@@ -86,14 +86,14 @@ Runtime 已负责补证据循环，最多一次，使用 `supplemental_attempt` 
 [JSON Output 文档](https://api-docs.deepseek.com/guides/json_mode/)，查阅于 2026-10-21。
 供应商 JSON 模式不代替本地字段/证据校验，空响应、截断和工具调用响应均拒绝。
 
-`.env.v2.example` 只有配置名和占位值，不会被自动加载。显式设置进程环境：
+`.env.example` 只有配置名和占位值，不会被自动加载。显式设置进程环境：
 
 ```powershell
 $env:AGENTGUARD_CLOUD_ENABLED = "1"
 $env:AGENTGUARD_MODEL = "<填写账户可用模型名>"
 $env:AGENTGUARD_DESTINATION_ID = "guard_cloud"
 # 通过本地安全方式设置 AGENTGUARD_API_KEY，不要粘贴到版本库/测试记录。
-powershell -NoProfile -File tools/release/verify_guard.ps1 -Python .venv-v2/Scripts/python.exe -Live
+powershell -NoProfile -File tools/release/verify_guard.ps1 -Python .venv/Scripts/python.exe -Live
 ```
 
 `-Live` 在离线检查后仅运行 `examples/runtime/cloud_smoke.py`，发送硬编码的自造连通性文本，

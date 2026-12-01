@@ -10,10 +10,10 @@
 在仓库根目录执行，使用独立 Python 3.12 环境：
 
 ```bash
-python -m venv .venv-v2
-# Linux: source .venv-v2/bin/activate
-# PowerShell: .venv-v2\Scripts\Activate.ps1
-python -m pip install -r requirements-v2.lock.txt
+python -m venv .venv
+# Linux: source .venv/bin/activate
+# PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements-runtime.lock.txt
 python -m pip install --no-deps -e .
 python -m pytest tests/contracts tests/runtime -q
 python -m pytest tests/integration -q
@@ -23,12 +23,12 @@ python tools/release/verify_runtime.py
 Windows 计划入口：
 
 ```powershell
-powershell -NoProfile -File tools/release/verify_runtime.ps1 -Python .venv-v2\Scripts\python.exe
+powershell -NoProfile -File tools/release/verify_runtime.ps1 -Python .venv\Scripts\python.exe
 ```
 
-PowerShell 7 可用 `pwsh -NoProfile -File ...`。脚本以非零退出码报告失败；输出 JSON、JUnit 和各步骤日志，默认位于仓库 `logs/v2-integration/`，可用 `-Output` 或 `--output` 更改。验收包括旧版及第一阶段回归、契约/运行时、Guard/宿主消费者、A/B 集成、wheel 构建和源码目录外安装执行。`--skip-install` 明确标记未验证安装。安装冒烟使用干净包目标目录与当前锁定依赖，不将它称为无依赖的新环境安装。
+PowerShell 7 可用 `pwsh -NoProfile -File ...`。脚本以非零退出码报告失败；输出 JSON、JUnit 和各步骤日志，默认位于仓库 `logs/integration/`，可用 `-Output` 或 `--output` 更改。验收包括旧版及第一阶段回归、契约/运行时、Guard/宿主消费者、A/B 集成、wheel 构建和源码目录外安装执行。`--skip-install` 明确标记未验证安装。安装冒烟使用干净包目标目录与当前锁定依赖，不将它称为无依赖的新环境安装。
 
-`requirements.lock.txt` 是旧版演示依赖；`requirements-v2.lock.txt` 是本次 Python 3.12 实测锁定环境，含官方 `mcp==1.28.1`。包发现仅包含 `agentguard` 及其子包；Schema 作为包内资源。构建依赖也已锁定。公共导入不会加载云端密钥、打开数据库或启动服务。
+`requirements.lock.txt` 是旧版演示依赖；`requirements-runtime.lock.txt` 是本次 Python 3.12 实测锁定环境，含官方 `mcp==1.28.1`。包发现仅包含 `agentguard` 及其子包；Schema 作为包内资源。构建依赖也已锁定。公共导入不会加载云端密钥、打开数据库或启动服务。
 
 ```python
 from agentguard.core.contracts import ToolCall, ReviewDecision, Permit, make
@@ -132,7 +132,7 @@ python -m agentguard.gateway.cli --factory your_package.composition:build_runtim
 export AGENTGUARD_OFFLINE_DEMO=1
 export AGENTGUARD_DEMO_STATE=/absolute/private/demo-state
 # 同样设置上面的两个不同 token
-python -m agentguard.gateway.cli --factory tools.v2.demo_gateway:build_demo_runtime
+python -m agentguard.gateway.cli --factory tools.release.demo_gateway:build_demo_runtime
 ```
 
 从 checkout 启动，配置请求见 `examples/policy_local_vs_send/send_request.json`。该工厂必须显式启用，不能用作生产默认配置。
