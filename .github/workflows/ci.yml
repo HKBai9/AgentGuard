@@ -1,0 +1,51 @@
+name: AgentGuard CI
+
+on:
+  push:
+    branches:
+      - main
+      - "refactor/*"
+      - "codex/*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install locked dependencies and editable package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-extras.lock.txt
+          python -m pip install --no-deps --no-build-isolation -e .
+
+      - name: Check no stale split references remain
+        run: |
+          if grep -rnE "agentguard\.v2|agentguard-v2|AGENTGUARD_V2|AGENTGUARD_LEGACY|/v2/sessions|/v2/openapi|benchmarks\.v2|tests/v2|tools/v2|ui/v2" agentguard/ ui/ tools/ tests/ benchmarks/ examples/ pyproject.toml; then
+            echo "Found stale v2/legacy reference"
+            exit 1
+          fi
+
+      - name: Run full pytest suite
+        run: python -m pytest
+
+      - name: Run release verification and wheel install smoke
+        run: python tools/release/verify_runtime.py --output /tmp/verification.json
+
+      - name: Run benchmark WebUI & frontend protocol tests
+        run: |
+          python -m unittest discover -s benchmarks/opencode_safety/tests -p test_webui.py -v
+          node --test benchmarks/opencode_safety/tests/test_*.cjs

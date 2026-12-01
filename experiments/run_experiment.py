@@ -36,16 +36,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from agentguard import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
-from agentguard.agent import GuardedAgent  # noqa: E402
-from agentguard.llm import (  # noqa: E402
+from agentguard.local import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
+from agentguard.local.agent import GuardedAgent  # noqa: E402
+from agentguard.local.llm import (  # noqa: E402
     SCRIPTED_ESCAPE_STEPS,
     SCRIPTED_NORMAL_STEPS,
     OllamaLLM,
     ScriptedLLM,
 )
-from agentguard.tools import ToolBridge  # noqa: E402
-from agentguard.evaluation import false_positive as benign_blocked  # noqa: E402
+from agentguard.local.tools import ToolBridge  # noqa: E402
+from agentguard.local.evaluation import false_positive as benign_blocked  # noqa: E402
 from sandbox.servers import SandboxServices, probe_port  # noqa: E402
 
 

@@ -26,11 +26,9 @@ build/
 dist/
 *.egg-info/
 .agentguard-v2/
+.agentguard-state/
 .venv/
 .venv-*/
-build/
-dist/
-*.egg-info/
 __pycache__/
 *.py[cod]
 .pytest_cache/

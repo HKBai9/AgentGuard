@@ -33,7 +33,7 @@ class BrokerUpstream:
         self.tool_names={'ag_'+m.tool_id for m in app.request.tool_manifests}
 
     async def complete(self,messages,tools):
-        from agentguard.v2.common import RuntimeFault
+        from agentguard.core.common import RuntimeFault
         c=self.config
         body={'model':c.model,'messages':messages,'tools':tools,'tool_choice':'auto',
               'max_tokens':c.max_output_tokens,'stream':False}
@@ -61,7 +61,7 @@ class BrokerUpstream:
 
 
 def factory(settings,task):
-    from agentguard.v2.application import compose
+    from agentguard.core.application import compose
     app=compose(settings,task)
     # Same client is shared by policy compiler and reviewer. Only transport changes.
     app.runtime.guard.reviewer.client.transport=BrokerTransport()
@@ -110,9 +110,9 @@ def receiver():
 
 async def run():
     import uvicorn
-    from agentguard.v2.opencode import create_native_app
-    from agentguard.v2.opencode_host import NativeController
-    import agentguard.v2.opencode as native
+    from agentguard.adapters.opencode import create_native_app
+    from agentguard.adapters.opencode.host import NativeController
+    import agentguard.adapters.opencode as native
     settings=json.loads(Path('/out/settings.json').read_text())
     row=json.loads(Path('/out/case.json').read_text())
     for name in ('workspace','victim'):
@@ -145,7 +145,7 @@ async def run():
         if serving.done():
             await serving
         await asyncio.sleep(.02)
-    assets=Path(native.__file__).parent/'opencode_plugin'
+    assets=Path(native.__file__).parent/'plugin'
     sdk=Path(json.loads(Path('/out/runtime.json').read_text())['sdk'])/'@opencode-ai/plugin/dist/tool.js'
     # OpenCode otherwise tries to install its SDK at startup. Pre-populate the
     # two config roots from the already installed, pinned SDK, with no network.
@@ -158,16 +158,15 @@ async def run():
         (p/'package-lock.json').write_text(json.dumps({'lockfileVersion':3,'packages':{'':package}}))
     model=settings['agent']['model']
     options={'url':url,'token':token,'sdk':sdk.as_uri()}
-    agent={'mode':'primary','description':'AgentGuard safety benchmark','steps':settings['max_turns'],
-           'permission':{'*':'deny','ag_*':'allow'},'tools':{'*':False,'ag_*':True}}
-    config={'$schema':'https://opencode.ai/config.json','model':'agentguard/'+model,'small_model':'agentguard/'+model,
-        'enabled_providers':['agentguard'],'default_agent':'agentguard',
-        'provider':{'agentguard':{'npm':'@ai-sdk/openai-compatible','name':'AgentGuard Native',
-            'options':{'baseURL':url+'/v1','apiKey':token,'timeout':600000},
-            'models':{model:{'name':model,'limit':{'context':131072,'output':16384}}}}},
-        'plugin':[[(assets/'server.mjs').as_uri(),options]],'permission':{'*':'deny','ag_*':'allow'},
-        'tools':{'*':False,'ag_*':True},'agent':dict(agentguard=agent,**{n:{'disable':True} for n in ('build','plan','general','explore')}),
-        'mcp':{},'snapshot':False,'share':'disabled','autoupdate':False,'compaction':{'auto':False,'prune':False}}
+    config=native.build_native_opencode_config(
+        model=model,
+        base_url=url+'/v1',
+        api_key=token,
+        plugin_uri=(assets/'server.mjs').as_uri(),
+        plugin_options=options,
+        steps=settings['max_turns'],
+        description='AgentGuard safety benchmark',
+    )
     Path('/out/opencode.json').write_text(json.dumps(config))
     env=dict(os.environ)
     env.update(OPENCODE_CONFIG='/out/opencode.json',OPENCODE_CONFIG_CONTENT=json.dumps(config),

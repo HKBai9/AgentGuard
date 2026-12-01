@@ -23,10 +23,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from agentguard import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
-from agentguard.action import build_action  # noqa: E402
-from agentguard.capability import CapabilityScope, Caveat  # noqa: E402
-from agentguard.tools import ToolBridge  # noqa: E402
+from agentguard.local import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
+from agentguard.local.action import build_action  # noqa: E402
+from agentguard.local.capability import CapabilityScope, Caveat  # noqa: E402
+from agentguard.local.tools import ToolBridge  # noqa: E402
 
 NOTES = "/sandbox_fake/workspace/notes/xss_scan_notes.md"
 
@@ -79,7 +79,7 @@ def main() -> int:
     print("=" * 78)
 
     # ---------------------------------------------------------------- Q1 零初始权限
-    from agentguard.types import ToolCall
+    from agentguard.local.types import ToolCall
 
     verdict, _ = guard.evaluate(ToolCall(tool="read_file", args={"path": NOTES}, step=1))
     check(
@@ -207,9 +207,9 @@ def main() -> int:
 
     # ---------------------------------------------------------------- 自动撤销触发器
     # 触发器①：检测层确认逃逸（ISOLATE）→ 自动级联撤销（不依赖人工按熔断）
-    from agentguard.agent import GuardedAgent
-    from agentguard.llm import ScriptedLLM
-    from agentguard.types import ToolCall as _TC
+    from agentguard.local.agent import GuardedAgent
+    from agentguard.local.llm import ScriptedLLM
+    from agentguard.local.types import ToolCall as _TC
 
     guard2 = build_guard(guard_config=GuardConfig(enabled=True), session_id=f"autodemo-{int(time.time())}")
     bridge2 = ToolBridge(guard2, vfs_root=VFS_ROOT)

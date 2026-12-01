@@ -293,4 +293,4 @@ python examples/quickstart.py --live   # 用本地大模型真实推理
 - 普通自定义回调只能证明“回调已返回”，不会自动证明文件/网络效果。需要已执行行为链时，
   由可信工具适配器返回 `ToolResult(..., effects=[...], meta={"effects_complete": True})`。
   不完整效果记录保留为未知，不按“无副作用”处理。
-- 内置命令适配的范围与阶段一验证方法见 [STAGE1.md](STAGE1.md)。
+- 内置命令适配的范围与阶段一验证方法见 [STAGE1.md](HARDENING.md)。

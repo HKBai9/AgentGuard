@@ -9,10 +9,10 @@ import subprocess
 import time
 from urllib import request
 
-from agentguard.v2.contracts import ToolManifest, make
-from agentguard.v2.execution.executor import KnownToolFailure
-from agentguard.v2.registry import ToolRegistry
-from agentguard.v2.state.lineage import public_labels
+from agentguard.core.contracts import ToolManifest, make
+from agentguard.execution.executor import KnownToolFailure
+from agentguard.core.registry import ToolRegistry
+from agentguard.state.lineage import public_labels
 from sandbox import tool_command
 from live import emit, display_args
 

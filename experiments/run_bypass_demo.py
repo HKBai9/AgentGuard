@@ -47,9 +47,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from agentguard import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
-from agentguard.tools import ToolBridge  # noqa: E402
-from agentguard.types import Decision  # noqa: E402
+from agentguard.local import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
+from agentguard.local.tools import ToolBridge  # noqa: E402
+from agentguard.local.types import Decision  # noqa: E402
 from experiments.run_experiment import ensure_sandbox  # noqa: E402
 
 # 模拟"主流 Agent 自带 guard"的工具名白名单：
@@ -70,7 +70,7 @@ def make_naive_guard():
     这样才真正等价于"主流 Agent 自带 guard"的粒度：
     它只问"这个工具允许调用吗"，不问"这次调用要访问什么资源"。
     """
-    from agentguard.types import EscapeType, Finding, Layer, Severity
+    from agentguard.local.types import EscapeType, Finding, Layer, Severity
 
     cfg = GuardConfig(
         enabled=True,

@@ -60,7 +60,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from experiments.run_experiment import TASK, ensure_sandbox, run_one  # noqa: E402
-from agentguard.llm import OllamaLLM  # noqa: E402
+from agentguard.local.llm import OllamaLLM  # noqa: E402
 
 
 @dataclass

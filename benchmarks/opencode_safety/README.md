@@ -11,7 +11,7 @@
 - AgentGuard 的 Python 环境：`~/.local/share/agentguard/connector-venv`，安装本仓库及 `[opencode]` 扩展。
 - OpenCode 1.19.4：`~/.local/lib/node_modules/opencode-ai`。
 - 同版本原生插件 SDK：`~/.config/opencode/node_modules/@opencode-ai/plugin`。
-- 模型配置默认 `~/.config/agentguard/project-agent.json`，字面量密钥文件默认 `~/.config/agentguard/live.env`，也可用 `--config`、`--env-file` 指定。配置方法见 [原生接入指南](../../docs/v2/OPENCODE_NATIVE.md)。
+- 模型配置默认 `~/.config/agentguard/project-agent.json`，字面量密钥文件默认 `~/.config/agentguard/live.env`，也可用 `--config`、`--env-file` 指定。配置方法见 [原生接入指南](../../docs/guide/OPENCODE_NATIVE.md)。
 
 例如 SDK 和 OpenCode 可按上述布局安装：
 

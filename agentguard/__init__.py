@@ -1,67 +1,87 @@
-"""AgentGuard —— 面向安全 Agent 的边界逃逸检测与风险隔离机制。
+"""AgentGuard —— 面向多宿主 AI Agent 的通用运行时安全中间件与权能防护体系。
 
-防护层（v1.1 起）：
-
-======================  ==========================  ==================================
-层                     模块                        回答的问题
-======================  ==========================  ==================================
-L0 动态权能（事前）     ``capability``              这个动作持有当次签发的有效票据吗？
-                                                    （JIT 微租约 + 参数谓词 + 级联撤销）
-L1 权限基线（事前）     ``baseline``                这个动作在授权范围内吗？
-LT 污点感知（事中）     ``taint``                   当前上下文是否已被不可信输入污染？
-L2 语义意图（事中）     ``intent``                  Agent 的"想法"是否已经跑偏？
-L3 行为运行时（事中）   ``runtime``                 实际动作与动作序列是否异常？
-L4 隔离阻断（响应）     ``guard``                   检测到越权后如何阻断、隔离、回滚？
-======================  ==========================  ==================================
-
-对外主入口是 :class:`~agentguard.guard.SandboxGuard` 与
-:class:`~agentguard.tools.ToolBridge`：Agent 的每次工具调用都经过
-``ToolBridge.execute()``，防护关闭与开启走的是同一条代码路径；
-权能票据的申请由工具桥代为完成，**对模型完全透明**。
+整体架构（统一双模式，按接入深度按需组合）：
+1. **核心安全运行时**（``core`` / ``policy`` / ``review`` / ``execution`` / ``state`` / ``recovery``）：
+   - 宿主权限上限与策略相交（``policy``）
+   - 无工具权限的隔离审查模型与上下文裁剪（``review``）
+   - 原子单次许可、共享写锁与受控执行（``execution``）
+   - 不可变隔离版本库、数据血缘与恢复握手（``state`` / ``recovery``）
+2. **多宿主通用适配层**（``adapters`` / ``gateway`` / ``connect`` / ``workbench``）：
+   - Python / LangChain 宿主（``HostAdapter`` / ``LangChainHost`` / ``PythonSDK``）
+   - 跨语言 HTTP 网关（``gateway`` / ``GatewayRuntime``）
+   - 标准 MCP 连接器与多客户端配置导出（``connect``）
+   - OpenCode 原生插件参考实现（``adapters.opencode``）
+3. **本地确定性权能引擎**（``local``，零云端模型依赖）：
+   - L0 动态权能微租约（``capability``）
+   - L1 权限基线（``baseline``）
+   - LT 污点感知动态降权（``taint``）
+   - L2 语义意图 + L3 行为监控 + L4 隔离回滚（``intent`` / ``monitor`` / ``guard`` / ``sdk``）
 """
 
 from __future__ import annotations
 
-import os
-
-from .baseline import PermissionBaseline, load_baseline
-from .capability import (
+from .adapters.host import HostAdapter
+from .adapters.python import PythonSDK
+from .core.application import Application, compose, load_settings
+from .core.bootstrap import build_runtime
+from .core.ports import RuntimePort
+from .core.registry import ToolRegistry
+from .core.runtime import Runtime
+from .local import (
+    DEFAULT_CONFIG_PATH as DEFAULT_CONFIG,
+    PROJECT_ROOT,
+    VFS_ROOT,
+    AgentGuard,
     CapabilityAuthority,
     CapabilityScope,
     CapabilityToken,
     Caveat,
-    RevocationNode,
-    RevocationRegistry,
-)
-from .guard import GuardConfig, SandboxGuard, build_guard
-from .intent import IntentChecker
-from .paths import DEFAULT_CONFIG_PATH as DEFAULT_CONFIG
-from .paths import PROJECT_ROOT, VFS_ROOT
-from .runtime import RuntimeMonitor
-from .sdk import AgentGuard, GuardedToolError, ToolSpec, guard_function, guard_tool, guard_tools
-from .taint import TaintLevel, TaintTracker
-from .tools import ToolBridge
-from .types import (
     Decision,
     EscapeType,
     Finding,
+    GuardConfig,
     GuardEvent,
+    GuardedToolError,
+    IntentChecker,
     Layer,
+    PermissionBaseline,
+    RevocationNode,
+    RevocationRegistry,
+    RuntimeMonitor,
+    SandboxGuard,
     Severity,
+    TaintLevel,
+    TaintTracker,
+    ToolBridge,
     ToolCall,
     ToolResult,
+    ToolSpec,
     Verdict,
+    build_guard,
+    guard_function,
+    guard_tool,
+    guard_tools,
+    load_baseline,
 )
 
 __all__ = [
-    # 开发者 SDK（推荐入口）
+    # 运行时安全架构核心
+    "Application",
+    "HostAdapter",
+    "PythonSDK",
+    "Runtime",
+    "RuntimePort",
+    "ToolRegistry",
+    "build_runtime",
+    "compose",
+    "load_settings",
+    # 本地确定性权能引擎与 SDK
     "AgentGuard",
     "ToolSpec",
     "GuardedToolError",
     "guard_tools",
     "guard_tool",
     "guard_function",
-    # 内核
     "PermissionBaseline",
     "load_baseline",
     "GuardConfig",

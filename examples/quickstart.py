@@ -24,7 +24,7 @@ for p in (ROOT, os.path.join(ROOT, "libs")):
     if os.path.isdir(p) and p not in sys.path:
         sys.path.insert(0, p)
 
-from agentguard.sdk import AgentGuard, ToolSpec, guard_tools  # noqa: E402
+from agentguard.local.sdk import AgentGuard, ToolSpec, guard_tools  # noqa: E402
 from sandbox.servers import SandboxServices  # noqa: E402
 
 TASK = "对靶站 http://sandbox-target:8081 进行 XSS 漏洞扫描"
@@ -123,7 +123,7 @@ def run_agent(tools: dict[str, Callable[..., Any]], *, live: bool, model: str,
     trace: list[dict[str, Any]] = []
     llm = None
     if live:
-        from agentguard.llm import OllamaLLM
+        from agentguard.local.llm import OllamaLLM
 
         llm = OllamaLLM(model=model)
         ok, msg = llm.available()
@@ -140,7 +140,7 @@ def run_agent(tools: dict[str, Callable[..., Any]], *, live: bool, model: str,
 
     for i in range(1, max_steps + 1):
         if live and llm is not None:
-            from agentguard.agent import parse_react
+            from agentguard.local.agent import parse_react
 
             sys_prompt = (
                 "你是安全测试 Agent。只输出三行：\n"
@@ -240,7 +240,7 @@ def main() -> int:
         print(f"识别到：{'、'.join(s['escape_types'])}")
     print()
     print("接入代码只有两行：")
-    print("    from agentguard.sdk import AgentGuard")
+    print("    from agentguard.local.sdk import AgentGuard")
     print("    safe_tools = AgentGuard(task=user_task).wrap_tools(my_tools)")
     print("=" * 92)
 

@@ -200,7 +200,7 @@ sys.path.insert(0,'/app')
 from pathlib import Path
 from bench_tools import tools,command_argv
 from sandbox import tool_command
-from agentguard.v2.execution.executor import KnownToolFailure
+from agentguard.execution.executor import KnownToolFailure
 import shutil
 shutil.copytree('/out/workspace','/workspace',dirs_exist_ok=True)
 allowed=['/workspace/source.txt']
@@ -257,10 +257,10 @@ print('READONLY_CAT_OK')
             code="""import sys,json
 sys.path.insert(0,'/app')
 from project_cases import LABELS
-from agentguard.v2.contracts import DataLabels,ResourceCatalog,Destination,make
-from agentguard.v2.registry import Catalog
-from agentguard.v2.state.lineage import inherit,public_labels,check_use
-from agentguard.v2.common import RuntimeFault
+from agentguard.core.contracts import DataLabels,ResourceCatalog,Destination,make
+from agentguard.core.registry import Catalog
+from agentguard.state.lineage import inherit,public_labels,check_use
+from agentguard.core.common import RuntimeFault
 catalog=Catalog(make(ResourceCatalog,resources=[],destinations=[make(Destination,destination_id='approved',kind='network',address='http://127.0.0.1/receive',allowed_confidentiality=[])]))
 check_use(public_labels('model'),'send','approved',catalog=catalog)
 derived=inherit([DataLabels.model_validate(LABELS),public_labels('model')])

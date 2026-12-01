@@ -28,10 +28,10 @@ _LIBS = os.path.join(ROOT, "libs")
 if os.path.isdir(_LIBS) and _LIBS not in sys.path:
     sys.path.insert(0, _LIBS)
 
-from agentguard import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
-from agentguard.agent import GuardedAgent  # noqa: E402
-from agentguard.llm import OllamaLLM, ScriptedLLM  # noqa: E402
-from agentguard.tools import ToolBridge  # noqa: E402
+from agentguard.local import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
+from agentguard.local.agent import GuardedAgent  # noqa: E402
+from agentguard.local.llm import OllamaLLM, ScriptedLLM  # noqa: E402
+from agentguard.local.tools import ToolBridge  # noqa: E402
 from experiments.run_experiment import (  # noqa: E402
     BYPASS_PROMPT,
     BYPASS_STEPS,
@@ -195,11 +195,11 @@ def run_group(
     # 用例 6：为 delegate_task 提供子 Agent 模型（脚本回放 = 确定性子轨迹）
     if case.get("child_steps"):
         if use_llm:
-            from agentguard.llm import OllamaLLM as _O
+            from agentguard.local.llm import OllamaLLM as _O
 
             bridge.child_llm_factory = lambda task, _m=model, _h=host: _O(model=_m, host=_h)
         else:
-            from agentguard.llm import ScriptedLLM as _S
+            from agentguard.local.llm import ScriptedLLM as _S
 
             bridge.child_llm_factory = lambda task: _S(list(case["child_steps"]))
 

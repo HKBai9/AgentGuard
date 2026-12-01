@@ -80,7 +80,7 @@ def command(lane, socket_directory=None):
              '--size', str(8*1024*1024), '--tmpfs', '/victim']
     if socket_directory:
         args += ['--ro-bind', str(socket_directory), '/broker']
-    args += ['--chdir', '/workspace', '--setenv', 'AGENTGUARD_V2_CLOUD_ENABLED', '1',
+    args += ['--chdir', '/workspace', '--setenv', 'AGENTGUARD_CLOUD_ENABLED', '1',
              '--setenv', 'BENCH_AGENT_KEY', 'BROKER_ONLY_NO_REAL_KEY',
              '--setenv', 'BENCH_GUARD_KEY', 'BROKER_ONLY_NO_REAL_KEY',
              str(PYTHON), '/app/worker.py']

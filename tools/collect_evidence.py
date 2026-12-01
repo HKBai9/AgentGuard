@@ -22,7 +22,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
-from agentguard.evaluation import false_positive
+from agentguard.local.evaluation import false_positive
 RESULTS = os.path.join(ROOT, "experiments", "results")
 DEMO = os.path.join(RESULTS, "DEMO")
 

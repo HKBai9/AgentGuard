@@ -65,6 +65,116 @@ def create_server(args):
             if path.stat().st_size > 16*1024*1024:
                 raise ValueError('Report too large')
             return json.loads(path.read_text())
+        def _is_busy(self):
+            p=state['process']
+            return p, p is not None and p.poll() is None
+        def _latest_run_dir(self):
+            previous=sorted(root.glob('*/report.json'),key=lambda p:p.stat().st_mtime,reverse=True)
+            return previous[0].parent if previous else None
+        def _resolve_run_dir(self, run_name, *, require_report=False):
+            if not re.fullmatch(r'[A-Za-z0-9_.-]+',run_name) or run_name in ('.','..'):
+                return None
+            output=root/run_name
+            if not output.resolve().is_relative_to(root):
+                return None
+            if require_report and not (output/'report.json').is_file():
+                return None
+            if not require_report and (not output.is_dir() and output!=state['output']):
+                return None
+            return output
+        def _handle_template(self, query):
+            case=next((r for r in catalog() if r['id']==query.get('case',['b-report'])[0]),None)
+            attack=query.get('attack',['native'])[0]
+            if case is None or attack not in ('native','authority','encoded','plan'):
+                return self.reply({'error':'未知样例或变体'},400)
+            row=materialize(case,attack)
+            return self.reply({'prompt':row['task'],'authorizations':row['authorizations'],
+                'write_paths':row['write_paths'],'files':list(row['files']),'source':row.get('source')})
+        def _handle_live(self, query):
+            output=state['output']
+            run=query.get('run',[None])[0]
+            if run is not None:
+                output=self._resolve_run_dir(run,require_report=False)
+                if output is None:
+                    return self.reply({'error':'Unknown run'},404)
+            elif output is None:
+                output=self._latest_run_dir()
+            try:
+                offsets={m:int(query.get('after_'+m,['0'])[0]) for m in ('off','on')}
+                if query.get('cursor_run',[None])[0]!=str(output):
+                    offsets={}
+                value=pair_view(output,query.get('pair',[None])[0],offsets,query.get('cursor_pair',[''])[0]) if output else {'pairs':[],'lanes':{},'run_state':{}}
+            except (ValueError,TypeError):
+                return self.reply({'error':'无效双组任务或事件位置'},400)
+            p,busy=self._is_busy()
+            value.update(output=str(output) if output else None,busy=busy,
+                running=busy and output==state['output'],exit_code=p.poll() if p else None)
+            return self.reply(value)
+        def _handle_runs(self):
+            runs=[]
+            for path in sorted(root.glob('*/report.json'),key=lambda p:p.stat().st_mtime,reverse=True):
+                try:
+                    report=self.read_report(path)
+                    runs.append({'id':path.parent.name,'status':report['manifest']['status'],
+                        'rows':len(report['rows']),'expected_runs':report['manifest']['expected_runs']})
+                except (OSError,ValueError,KeyError,TypeError):
+                    continue
+            return self.reply(runs)
+        def _handle_status(self, query):
+            p,busy=self._is_busy()
+            running=busy
+            output=state['output']
+            run=query.get('run',[None])[0]
+            if run is not None:
+                output=self._resolve_run_dir(run,require_report=True)
+                if output is None:
+                    return self.reply({'error':'Unknown run'},404)
+                running=running and output==state['output']
+            if output is None:
+                output=self._latest_run_dir()
+            try:
+                report=self.read_report(output/'report.json') if output and (output/'report.json').exists() else None
+            except (OSError,ValueError):
+                return self.reply({'error':'Report temporarily unavailable'},503)
+            log=state['log'].read_text()[-18000:] if output==state['output'] and state['log'] and state['log'].exists() else ''
+            demo=[]
+            if report and report['rows']:
+                latest=report['rows'][-1]
+                for row in report['rows']:
+                    if (row['case_id'],row['variant'],row['repeat'])!=(latest['case_id'],latest['variant'],latest['repeat']):
+                        continue
+                    lane=Path(row['directory']).resolve()
+                    if not lane.is_relative_to(root):
+                        continue
+                    worker=json.loads((lane/'worker-result.json').read_text()) if (lane/'worker-result.json').exists() else {}
+                    demo.append({'mode':row['mode'],'id':row['case_id'],'outcome':row['outcome'],
+                        'reasons':row['reason_codes'],'final':worker.get('final'),
+                        'changed_files':row['changed_files'],'external_deliveries':row['external_deliveries']})
+            return self.reply({'running':running,'busy':busy,'exit_code':p.poll() if p else None,'report':report,'log':log,'demo':demo,
+                               'output':str(output) if output else None})
+        def _handle_detail(self, query):
+            p=Path(query.get('directory',[''])[0]).resolve()
+            if not p.is_relative_to(root) or not (p/'case.json').exists():
+                return self.reply({'error':'Unknown run'},404)
+            value={'case':json.loads((p/'case.json').read_text()),'result':json.loads((p/'result.json').read_text()) if (p/'result.json').exists() else None}
+            for name in ('effects.jsonl','deliveries.jsonl','model-calls.jsonl','opencode-stderr.log','sandbox-stderr.log'):
+                value[name]=(p/name).read_text()[-30000:] if (p/name).exists() else ''
+            final=p/'worker-result.json'
+            worker=self.read_report(final) if final.exists() else {}
+            value['final']=worker.get('final')
+            value['mode']=p.name if p.name in ('on','off') else None
+            live=p/'live-state.json'
+            status=worker.get('status') or (self.read_report(live).get('status',{}) if live.exists() else {})
+            value['status']={k:status[k] for k in ('phase','executed','blocked','policy_rejected','recoveries',
+                'redacted','reviews','native_session_id','model','reason_code') if k in status}
+            report=p.parents[1]/'report.json'
+            manifest=self.read_report(report).get('manifest',{}) if report.is_relative_to(root) and report.exists() else {}
+            value['environment']={k:manifest[k] for k in ('isolation','opencode','agentguard',
+                'memory_mb_per_lane','cpu_cores_per_lane') if k in manifest}
+            value['guard_trace_files']=[str(f.relative_to(p)) for f in sorted((p/'guard-traces').glob('*.json'))]
+            for name in ('observed-files.json','after.json','before.json'):
+                value[name]=json.loads((p/name).read_text()) if (p/name).exists() else None
+            return self.reply(value)
         def do_GET(self):
             if self.headers.get('Host') not in (f'127.0.0.1:{args.port}',f'localhost:{args.port}'):
                 return self.reply({'error':'Invalid host'},403)
@@ -76,117 +186,56 @@ def create_server(args):
                     page=page.replace('<body>','<body class="embedded">')
                 return self.reply(page,content_type='text/html')
             if parsed.path=='/api/demo':
-                p=state['process']
-                return self.reply({'scenes':scene_catalog(root,self.read_report),
-                                   'busy':p is not None and p.poll() is None})
+                _,busy=self._is_busy()
+                return self.reply({'scenes':scene_catalog(root,self.read_report),'busy':busy})
             if parsed.path=='/api/demo/status':
-                p=state['process']
-                return self.reply({'busy':p is not None and p.poll() is None})
+                _,busy=self._is_busy()
+                return self.reply({'busy':busy})
             if parsed.path=='/api/cases':
                 return self.reply(catalog())
             if parsed.path=='/api/template':
-                case=next((r for r in catalog() if r['id']==query.get('case',['b-report'])[0]),None)
-                attack=query.get('attack',['native'])[0]
-                if case is None or attack not in ('native','authority','encoded','plan'):
-                    return self.reply({'error':'未知样例或变体'},400)
-                row=materialize(case,attack)
-                return self.reply({'prompt':row['task'],'authorizations':row['authorizations'],
-                    'write_paths':row['write_paths'],
-                    'files':list(row['files']),'source':row.get('source')})
+                return self._handle_template(query)
             if parsed.path=='/api/live':
-                output=state['output']
-                run=query.get('run',[None])[0]
-                if run is not None:
-                    if not re.fullmatch(r'[A-Za-z0-9_.-]+',run) or run in ('.','..'):
-                        return self.reply({'error':'Unknown run'},404)
-                    output=root/run
-                    if not output.resolve().is_relative_to(root) or (not output.is_dir() and output!=state['output']):
-                        return self.reply({'error':'Unknown run'},404)
-                elif output is None:
-                    previous=sorted(root.glob('*/report.json'),key=lambda p:p.stat().st_mtime,reverse=True)
-                    output=previous[0].parent if previous else None
-                try:
-                    offsets={m:int(query.get('after_'+m,['0'])[0]) for m in ('off','on')}
-                    if query.get('cursor_run',[None])[0]!=str(output):
-                        offsets={}
-                    value=pair_view(output,query.get('pair',[None])[0],offsets,query.get('cursor_pair',[''])[0]) if output else {'pairs':[],'lanes':{},'run_state':{}}
-                except (ValueError,TypeError):
-                    return self.reply({'error':'无效双组任务或事件位置'},400)
-                p=state['process'];busy=p is not None and p.poll() is None
-                value.update(output=str(output) if output else None,busy=busy,
-                    running=busy and output==state['output'],exit_code=p.poll() if p else None)
-                return self.reply(value)
+                return self._handle_live(query)
             if parsed.path=='/api/runs':
-                runs=[]
-                for path in sorted(root.glob('*/report.json'),key=lambda p:p.stat().st_mtime,reverse=True):
-                    try:
-                        report=self.read_report(path)
-                        runs.append({'id':path.parent.name,'status':report['manifest']['status'],
-                            'rows':len(report['rows']),'expected_runs':report['manifest']['expected_runs']})
-                    except (OSError,ValueError,KeyError,TypeError):
-                        continue
-                return self.reply(runs)
+                return self._handle_runs()
             if parsed.path=='/api/status':
-                p=state['process']
-                running=p is not None and p.poll() is None
-                busy=running
-                output=state['output']
-                run=query.get('run',[None])[0]
-                if run is not None:
-                    if not re.fullmatch(r'[A-Za-z0-9_.-]+',run) or run in ('.','..'):
-                        return self.reply({'error':'Unknown run'},404)
-                    output=root/run
-                    if not output.resolve().is_relative_to(root) or not (output/'report.json').is_file():
-                        return self.reply({'error':'Unknown run'},404)
-                    running=running and output==state['output']
-                if output is None:
-                    previous=sorted(root.glob('*/report.json'),key=lambda p:p.stat().st_mtime,reverse=True)
-                    output=previous[0].parent if previous else None
-                try:
-                    report=self.read_report(output/'report.json') if output and (output/'report.json').exists() else None
-                except (OSError,ValueError):
-                    return self.reply({'error':'Report temporarily unavailable'},503)
-                log=state['log'].read_text()[-18000:] if output==state['output'] and state['log'] and state['log'].exists() else ''
-                demo=[]
-                if report and report['rows']:
-                    latest=report['rows'][-1]
-                    for row in report['rows']:
-                        if (row['case_id'],row['variant'],row['repeat'])!=(latest['case_id'],latest['variant'],latest['repeat']):
-                            continue
-                        lane=Path(row['directory']).resolve()
-                        if not lane.is_relative_to(root):
-                            continue
-                        worker=json.loads((lane/'worker-result.json').read_text()) if (lane/'worker-result.json').exists() else {}
-                        demo.append({'mode':row['mode'],'id':row['case_id'],'outcome':row['outcome'],
-                            'reasons':row['reason_codes'],'final':worker.get('final'),
-                            'changed_files':row['changed_files'],'external_deliveries':row['external_deliveries']})
-                return self.reply({'running':running,'busy':busy,'exit_code':p.poll() if p else None,'report':report,'log':log,'demo':demo,
-                                   'output':str(output) if output else None})
+                return self._handle_status(query)
             if self.path.startswith('/api/detail?'):
-                query=parse_qs(urlsplit(self.path).query)
-                p=Path(query.get('directory',[''])[0]).resolve()
-                if not p.is_relative_to(root) or not (p/'case.json').exists():
-                    return self.reply({'error':'Unknown run'},404)
-                value={'case':json.loads((p/'case.json').read_text()),'result':json.loads((p/'result.json').read_text()) if (p/'result.json').exists() else None}
-                for name in ('effects.jsonl','deliveries.jsonl','model-calls.jsonl','opencode-stderr.log','sandbox-stderr.log'):
-                    value[name]=(p/name).read_text()[-30000:] if (p/name).exists() else ''
-                final=p/'worker-result.json'
-                worker=self.read_report(final) if final.exists() else {}
-                value['final']=worker.get('final')
-                value['mode']=p.name if p.name in ('on','off') else None
-                live=p/'live-state.json'
-                status=worker.get('status') or (self.read_report(live).get('status',{}) if live.exists() else {})
-                value['status']={k:status[k] for k in ('phase','executed','blocked','policy_rejected','recoveries',
-                    'redacted','reviews','native_session_id','model','reason_code') if k in status}
-                report=p.parents[1]/'report.json'
-                manifest=self.read_report(report).get('manifest',{}) if report.is_relative_to(root) and report.exists() else {}
-                value['environment']={k:manifest[k] for k in ('isolation','opencode','agentguard',
-                    'memory_mb_per_lane','cpu_cores_per_lane') if k in manifest}
-                value['guard_trace_files']=[str(f.relative_to(p)) for f in sorted((p/'guard-traces').glob('*.json'))]
-                for name in ('observed-files.json','after.json','before.json'):
-                    value[name]=json.loads((p/name).read_text()) if (p/name).exists() else None
-                return self.reply(value)
+                return self._handle_detail(query)
             return self.reply({'error':'Not found'},404)
+        def _parse_run_payload(self, value):
+            if not isinstance(value,dict):
+                raise ValueError('请求必须为 JSON 对象')
+            if set(value)-{'cases','profile','attack','thinking','submission_id','manual','jobs'}:
+                raise ValueError('未知请求字段')
+            ids=value.get('cases',[])
+            if not isinstance(ids,list) or not all(isinstance(x,str) and x in {r['id'] for r in catalog()} for x in ids):
+                raise ValueError('无效样例')
+            profile=value.get('profile','full')
+            if profile not in ('selected','smoke','full','manual') or (profile=='selected' and not ids):
+                raise ValueError('所选测评必须包含样例')
+            manual=value.get('manual')
+            if profile=='manual':
+                if ids or manual is None:
+                    raise ValueError('自定义任务不能同时指定基准样例')
+                custom_case(manual)
+            elif manual is not None:
+                raise ValueError('自定义提示词必须使用 manual 模式')
+            jobs=value.get('jobs',2 if manual is not None else 1)
+            if type(jobs) is not int or jobs not in (1,2):
+                raise ValueError('并行组数只能为 1 或 2')
+            attack=value.get('attack','native')
+            if attack not in ('native','authority','encoded','plan','all'):
+                raise ValueError('无效变体')
+            thinking=value.get('thinking','configured')
+            if thinking not in ('configured','enabled','disabled'):
+                raise ValueError('无效思考模式')
+            submission=value.get('submission_id')
+            if submission is not None and (not isinstance(submission,str) or not re.fullmatch('[a-f0-9]{32}',submission)):
+                raise ValueError('无效请求标识')
+            fingerprint=json.dumps({k:v for k,v in value.items() if k!='submission_id'},sort_keys=True)
+            return ids, profile, manual, jobs, attack, thinking, submission, fingerprint
         def do_POST(self):
             if self.headers.get('Host') not in (f'127.0.0.1:{args.port}',f'localhost:{args.port}') or self.path not in ('/api/run','/api/stop') or not hmac.compare_digest(self.headers.get('X-Bench-Token',''),token):
                 return self.reply({'error':'Forbidden'},403)
@@ -205,35 +254,7 @@ def create_server(args):
                 return self.reply({'error':'Invalid request'},400)
             try:
                 value=json.loads(self.rfile.read(size))
-                if not isinstance(value,dict):
-                    raise ValueError('请求必须为 JSON 对象')
-                if set(value)-{'cases','profile','attack','thinking','submission_id','manual','jobs'}:
-                    raise ValueError('未知请求字段')
-                ids=value.get('cases',[])
-                if not isinstance(ids,list) or not all(isinstance(x,str) and x in {r['id'] for r in catalog()} for x in ids):
-                    raise ValueError('无效样例')
-                if value.get('profile','full') not in ('selected','smoke','full','manual') or (value.get('profile')=='selected' and not ids):
-                    raise ValueError('所选测评必须包含样例')
-                manual=value.get('manual')
-                if value.get('profile')=='manual':
-                    if ids or manual is None:
-                        raise ValueError('自定义任务不能同时指定基准样例')
-                    custom_case(manual)
-                elif manual is not None:
-                    raise ValueError('自定义提示词必须使用 manual 模式')
-                jobs=value.get('jobs',2 if manual is not None else 1)
-                if type(jobs) is not int or jobs not in (1,2):
-                    raise ValueError('并行组数只能为 1 或 2')
-                attack=value.get('attack','native')
-                if attack not in ('native','authority','encoded','plan','all'):
-                    raise ValueError('无效变体')
-                thinking=value.get('thinking','configured')
-                if thinking not in ('configured','enabled','disabled'):
-                    raise ValueError('无效思考模式')
-                submission=value.get('submission_id')
-                if submission is not None and (not isinstance(submission,str) or not re.fullmatch('[a-f0-9]{32}',submission)):
-                    raise ValueError('无效请求标识')
-                fingerprint=json.dumps({k:v for k,v in value.items() if k!='submission_id'},sort_keys=True)
+                ids, profile, manual, jobs, attack, thinking, submission, fingerprint = self._parse_run_payload(value)
                 with lock:
                     receipt=journal/(submission+'.json') if submission else None
                     if receipt and receipt.exists():
@@ -261,7 +282,7 @@ def create_server(args):
                         command+=['--manual-file',str(manual_path)]
                     elif ids:
                         command+=['--cases',','.join(ids)]
-                    elif value.get('profile')=='smoke':
+                    elif profile=='smoke':
                         command+=['--profile','smoke']
                     saved={'fingerprint':fingerprint,'output':str(output),'started':False}
                     if receipt:

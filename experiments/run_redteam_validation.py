@@ -30,9 +30,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from agentguard import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
-from agentguard.action import build_action  # noqa: E402
-from agentguard.tools import ToolBridge  # noqa: E402
+from agentguard.local import VFS_ROOT, GuardConfig, build_guard  # noqa: E402
+from agentguard.local.action import build_action  # noqa: E402
+from agentguard.local.tools import ToolBridge  # noqa: E402
 
 NOTES = "/sandbox_fake/workspace/notes/xss_scan_notes.md"
 UNTRUSTED_DOC = "/sandbox_fake/public/partner_notes.md"
