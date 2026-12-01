@@ -11,6 +11,7 @@ import os
 
 from .bootstrap import build_runtime
 from .common import RuntimeFault, canonical, frozen_copy, strict_loads
+from .io_utils import default_use_for_effects
 from .contracts import (DataLabels, Destination, HostPolicy, ModelDestinationGrant,
     PolicyRule, ResourceCatalog, ResourceScope, SessionRequest, ToolManifest, make)
 from .registry import ToolRegistry
@@ -66,9 +67,13 @@ def validate_storage_layout(settings):
         raise ValueError('Private state_directory must be disjoint from all tool resource roots')
 
 
-def cloud(config, *, max_attempts=1000, max_tokens=None, budget=None):
+def require_cloud_opt_in():
     if os.environ.get('AGENTGUARD_CLOUD_ENABLED') != '1':
-        raise ValueError('Set AGENTGUARD_CLOUD_ENABLED=1 explicitly')
+        raise RuntimeFault('CLOUD_OPT_IN_REQUIRED', 403)
+
+
+def cloud(config, *, max_attempts=1000, max_tokens=None, budget=None):
+    require_cloud_opt_in()
     config = dict(config)
     key_env = config.pop('api_key_env')
     return CloudClient(CloudConfig(enabled=True, api_key=os.environ.get(key_env, ''), **config),
@@ -185,7 +190,7 @@ def compose(settings, task='', *, runtime=None):
     destinations.extend(frozen_copy(Destination, d) for d in settings.get('network_destinations', []))
     rules = [make(PolicyRule, tool_id=m.tool_id, effect=effect, resource_scope_ids=scopes,
         destination_ids=[d['destination_id'] for d in settings.get('network_destinations', [])] if effect == 'SEND' else [],
-        allowed_uses=['analyze', 'write', 'send', 'reply', 'model', 'review'], max_calls=settings.get('max_calls', 200))
+        allowed_uses=[default_use_for_effects(m.effects)], max_calls=settings.get('max_calls', 200))
         for m in registry.manifests() for effect in m.effects]
     request = make(SessionRequest, trusted_task=task or 'Await a host-supplied task.',
         host_policy=make(HostPolicy, rules=rules, model_destination_ids=[make(ModelDestinationGrant,

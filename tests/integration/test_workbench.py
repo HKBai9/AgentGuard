@@ -87,6 +87,16 @@ def test_bundle_refuses_trusted_files_inside_tools_and_empty_task(tmp_path, monk
     assert not Path(args.output).exists()
 
 
+@pytest.mark.parametrize('enabled', [False, True])
+def test_native_bundle_carries_only_explicit_cloud_flag(tmp_path, monkeypatch, enabled):
+    args = configuration(tmp_path, monkeypatch, client='opencode-native')
+    monkeypatch.setenv('AGENTGUARD_CLOUD_ENABLED', '0')
+    args.enable_cloud = enabled
+    export_bundle(args)
+    command = json.loads((Path(args.output) / 'client.json').read_text())['launch']
+    assert ('--enable-cloud' in command) == enabled
+
+
 def test_navigation_is_independent_of_gateway_sessions_and_replay_is_readonly(monkeypatch, tmp_path):
     monkeypatch.delenv('AGENTGUARD_REPLAY', raising=False)
     monkeypatch.delenv('AGENTGUARD_OPERATOR_TOKEN', raising=False)
@@ -97,6 +107,9 @@ def test_navigation_is_independent_of_gateway_sessions_and_replay_is_readonly(mo
     assert not app.exception
     app.sidebar.radio[0].set_value('Agent 接入').run()
     assert not app.exception and any('RuntimePort' in m.value for m in app.markdown)
+    assert all('--enable-cloud' not in snippet.value for snippet in app.code)
+    app.checkbox[0].set_value(True).run()
+    assert sum('--enable-cloud' in snippet.value for snippet in app.code) == 2
     app.sidebar.radio[0].set_value('项目架构').run()
     assert not app.exception and len(app.dataframe) == 1
     replay = tmp_path/'bad-record.json'

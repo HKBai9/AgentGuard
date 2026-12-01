@@ -11,8 +11,29 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 
 ROOT=Path(__file__).resolve().parents[2]
+
+
+def verify_wheel_contents(wheel):
+    """Match the entire importable payload to the current tracked package."""
+    listing = subprocess.check_output(['git', 'ls-files', '-z', '--', 'agentguard'], cwd=ROOT)
+    expected = {os.fsdecode(path) for path in listing.split(b'\0') if path}
+    distribution, version, _ = wheel.name.split('-', 2)
+    metadata_dir = f'{distribution}-{version}.dist-info'
+    with ZipFile(wheel) as archive:
+        entries = [name for name in archive.namelist() if not name.endswith('/')]
+        payload = {name for name in entries if not name.startswith(metadata_dir + '/')}
+        if len(entries) != len(set(entries)):
+            raise ValueError('Duplicate paths in release wheel')
+        if payload != expected:
+            raise ValueError(f'Wheel manifest mismatch: missing={sorted(expected-payload)}, '
+                             f'unexpected={sorted(payload-expected)}')
+        for name in sorted(payload):
+            if archive.read(name) != (ROOT / name).read_bytes():
+                raise ValueError(f'Wheel contents differ from the working tree: {name}')
+    return len(payload)
 
 
 def main():
@@ -57,6 +78,7 @@ def main():
             dist=temp/'dist'
             run('wheel-build',[sys.executable,'-m','build','--wheel','--no-isolation','--outdir',str(dist)])
             wheel=next(dist.glob('*.whl'))
+            report['verified_package_files']=verify_wheel_contents(wheel)
             shutil.copy2(wheel,args.output.parent/wheel.name)
             if args.skip_install:
                 report['wheel_install']='NOT_VERIFIED (--skip-install)'

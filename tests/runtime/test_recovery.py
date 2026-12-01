@@ -70,6 +70,60 @@ async def test_inflight_effect_is_visible_and_ack_waits(harness):
     assert result.content is None and len(h.effects)==1
     assert (await h.runtime.complete_recovery(ack)).status=='ACTIVE'
     assert result.receipt.status=='SUCCEEDED'  # effect cannot be retracted by recovery
+    # The receipt stays auditable even when its body arrived after revocation.
+    _, fresh, batch = await h.run(s.session_id, [proposal()])
+    assert batch.results[fresh.calls[0].call_id].status == 'RELEASED'
+    for material in h.guard.materials[-2:]:
+        assert result.receipt.artifact_ref not in material.available_evidence_refs
+        assert out.output_ref not in material.available_evidence_refs
+        assert not any(edge.source_ref == out.output_ref or edge.target_ref == result.receipt.artifact_ref
+                       for edge in material.lineage)
+
+
+@pytest.mark.asyncio
+async def test_recovered_reviews_keep_independent_history_and_omit_revoked_bytes(harness):
+    h = harness
+    sid = (await h.session()).session_id
+    _, independent, _ = await h.run(sid, [proposal()])
+    marker = 'retired-fixture-observation'
+    _, prior = await h.propose(sid, [proposal()], content=marker)
+    plan = await h.runtime.prepare_recovery(make(
+        RecoveryRequest, session_id=sid, risk_refs=[prior.output_ref], reason_code='LATE_RISK'))
+    await h.runtime.complete_recovery(make(
+        RecoveryAck, session_id=sid, recovery_id=plan.recovery_id, new_host_context_id='fresh',
+        completed_resets={key: True for key in plan.required_host_resets}, unsupported=[]))
+
+    _, fresh, batch = await h.run(sid, [proposal()])
+    assert batch.results[fresh.calls[0].call_id].status == 'RELEASED'
+    for material in h.guard.materials[-2:]:
+        assert independent.output_ref in material.available_evidence_refs
+        assert not set(plan.affected_refs).intersection(material.available_evidence_refs)
+        assert marker not in material.model_dump_json()
+    assert h.runtime.artifacts.read(sid, prior.output_ref) == marker
+
+
+@pytest.mark.asyncio
+async def test_supplemental_review_rechecks_policy_after_model_wait(harness):
+    h = harness
+    sid = (await h.session()).session_id
+    h.guard.mode, h.guard.phase = 'NEEDS_CONTEXT', 'ACTION'
+    inspect = h.guard.inspect
+
+    async def tighten_during_review(material):
+        outcome = await inspect(material)
+        if material.supplemental_attempt == 0:
+            old = material.policy
+            await h.runtime.apply_policy(make(
+                PolicyCandidate, session_id=sid, base_policy_version=old.policy_version,
+                rules=old.rules, model_destination_ids=[], rationale='end model access',
+                evidence_refs=[], unresolved_requirements=[]))
+        return outcome
+
+    h.guard.inspect = tighten_during_review
+    _, proposed, batch = await h.run(sid, [proposal()])
+    result = batch.results[proposed.calls[0].call_id]
+    assert result.status == 'REVIEW_PENDING' and result.reason_code == 'STALE_CONTEXT' and h.reads == []
+    assert [m.supplemental_attempt for m in h.guard.materials] == [0]
 
 @pytest.mark.asyncio
 async def test_delivered_final_output_cannot_be_recalled(harness):

@@ -77,7 +77,8 @@ runtime = build_runtime(
 
 - `ResourceCatalog` 明确 `ResourceScope` 与 `Destination`；模型许可使用 `ModelDestinationGrant(destination_id, resource_scope_ids)`，不能把模型目的地理解成可接收所有资料。
 - `DataLabels` 分文档限制与 `field_restrictions`。限制中的 **null 表示该维度没有附加限制，空列表表示全部禁止**；不能省略必填字段。机密级别使用集合，接收端 `allowed_confidentiality` 必须覆盖全部标签。
-- 用途是宿主有限规则里的字符串。`model` 用于主模型，`review` 用于 Guard，最终用途由 `HostPolicy.final_use` 配置。每次工具提议明确 `use`；Guard 和主模型都必须有对应资源/目的地许可。
+- 每次工具提议都声明 `use`，运行时逐项检查宿主授权的效果与用途。默认应用为每种工具只授予一种用途。带 SEND 的工具使用 `send`，其余带 WRITE 或 DELETE 的工具使用 `write`，只读工具使用 `analyze`。复合工具的所有效果均须获准。`model` 和 `review` 分别用于主模型和 Guard，最终用途取自 `HostPolicy.final_use`。
+- 默认用途收紧在 `compose` 创建新会话时生效。旧会话继续使用其持久化策略，可以由宿主提交收紧候选或重建会话。直接构造 `SessionRequest` 的宿主负责为每项效果设置合适的 `allowed_uses`。
 - `ToolManifest.resource_parameter` / `destination_parameter` / `artifact_parameters` 使用 JSON Pointer；首版参数位置仅支持一层字段，例如 `/body`。参数 Schema 仅允许本地引用；不会联网解析 `$ref`。
 - `ArtifactRef` 增加服务端 `ref_id`，内容由注册的 `artifact_parameters` 指定位置兑换；参数值必须是 ref_id，不能在任意文本中插值。会话、版本、过期、工具、用途、目的地、释放状态与内容摘要全部检查。底层 `Artifacts.issue_ref` 是可信宿主管理能力，不向 UI/MCP 开放。
 - `Message` 使用角色 + 完整 `EvidenceRef`。有损摘要、删掉历史消息不清除已进入模型上下文的限制；模型输出按所有实际/持续暴露输入建立 `possible` 边。
@@ -97,6 +98,8 @@ SQLite 使用 WAL、FULL 同步与 `BEGIN IMMEDIATE` 事务；许可绑定 call/
 服务异常退出后，宿主必须先确认对状态目录拥有排他的 worker 所有权，再调用 `runtime.permits.recover_abandoned()` 将残留 CLAIMED 标为 UNKNOWN。不能在另一个活跃 worker 仍执行时调用。UNKNOWN 写入的资源锁保留；需要先独立核验真实后端效果再进行受控运维处理，当前没有自动清锁/重发接口。
 
 批次等待点阻止在工具仍执行时创建下一模型轮。20 项乱序完成逐项关联，单项阻断不污染独立结果。恢复会撤销全部旧上下文待领取许可；已释放的独立内容可以作为新提议继续。已经启动的工具不承诺撤回，已发送/已写入及 UNKNOWN 收据在恢复计划和查询中保持可见。宿主 Ack 是可信集成协议，不是对恶意宿主的证明。
+
+恢复完成后，Guard 的可选历史会排除已撤销版本和其血缘后继，包括冻结期间才返回的工具结果。独立的历史证据仍可提交审查，原始收据和隔离正文仍可供宿主审计。Guard 请求补证时，运行时在发送下一包前重新检查活动会话、策略版本和安全修订。
 
 常用稳定失败码：
 

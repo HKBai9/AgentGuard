@@ -56,6 +56,7 @@ def initialize(args):
     private_write(directory/'task.txt', '请列出 '+str(workspace)+' 中的文件，不修改文件，不访问其他路径。\n')
     private_write(directory/'credentials.env.example',
         "# Copy to a private credentials.env and fill literal values.\n"
+        "# AGENTGUARD_CLOUD_ENABLED=1\n"
         "# AGENTGUARD_AGENT_API_KEY='your-agent-key'\n"
         "# AGENTGUARD_GUARD_API_KEY='your-guard-key'\n")
     return {'status': 'INITIALIZED', 'directory': str(directory), 'cloud_calls': 0,
@@ -146,6 +147,8 @@ def export_bundle(args):
             '--config', str(Path(args.config).resolve())]
         if args.env_file:
             command += ['--env-file', str(Path(args.env_file).resolve())]
+        if args.enable_cloud:
+            command.append('--enable-cloud')
         content = {'launch': command}
     else:
         content = client_config(args.client, command_for(args))
@@ -157,6 +160,7 @@ def export_bundle(args):
             '1. 检查 check.json 的失败项，配置包没有复制密钥、任务正文或运行时数据库。\n'
             '2. OpenCode 原生：client.json 的 launch 是参数数组，用它启动既有原生服务/插件。\n'
             '   MCP：将 client.json 合并到宿主配置；先运行 agentguard-connect doctor 做实际握手。\n'
+            '   启动命令省略 --enable-cloud 时，在受信环境或私有凭据文件中设置 AGENTGUARD_CLOUD_ENABLED=1。\n'
             '3. 关闭宿主的额外工具、provider 和委派旁路，每任务独立连接。\n'
             '4. 分别验收正常任务、越界拒绝、FINAL 拒绝、断线后不自动重放。\n'
             '5. 标准 MCP 不控制宿主模型输入或直接显示；完整保护使用原生适配或 RuntimePort。\n'}

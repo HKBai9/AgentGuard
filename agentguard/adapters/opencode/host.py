@@ -212,9 +212,9 @@ class NativeController:
                 if not isinstance(native_id, str) or not native_id.startswith('ses_') or len(native_id) > 200:
                     raise RuntimeFault('INVALID_NATIVE_SESSION')
                 self.session_modes[native_id] = mode
-            # Completed task state/audit stays intact. The next user input uses
-            # the selected mode inside this same native OpenCode chat.
-            self.mode = mode
+            else:
+                # Only a window-level choice changes the default for new chats.
+                self.mode = mode
             return self.status(native_id)
 
     async def submit(self, native_id, text):

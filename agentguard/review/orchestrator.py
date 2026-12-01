@@ -67,13 +67,26 @@ def build_review_material(runtime, sid, turn_id, call_id, phase, subject_ref, co
         ]
         # Audits and arbitrary host-private blobs are not review history.
         artifact_cache: dict[tuple[str, int], ArtifactVersion] = {}
-        for row in conn.execute('SELECT meta FROM artifacts WHERE session=? ORDER BY rowid', (sid,)):
+        revoked_refs = []
+        for row in conn.execute(
+            'SELECT a.meta, COALESCE(s.revoked, 1) FROM artifacts a '
+            'LEFT JOIN artifact_status s USING(session,id,version) WHERE a.session=? ORDER BY a.rowid', (sid,)
+        ):
             meta = ArtifactVersion.model_validate_json(row[0])
             artifact_cache[(meta.artifact_id, meta.version)] = meta
+            if row[1]:
+                revoked_refs.append(runtime.artifacts.ref(meta))
             if meta.source_call_id is not None:
                 history.append(runtime.artifacts.ref(meta))
 
-        unique = {(r.artifact_id, r.version): r for r in [*history, task_ref, *refs, *risk_refs]}
+        # A dispatched call can return after recovery marked its existing inputs.
+        # Follow descendants in the current DAG, including those in older stores.
+        revoked_keys = {(r.artifact_id, r.version) for r in
+                        runtime.lineage.closure(sid, revoked_refs, edges=all_edges)}
+        if required_keys & revoked_keys:
+            raise RuntimeFault('ARTIFACT_REVOKED')
+        unique = {(r.artifact_id, r.version): r for r in [*history, task_ref, *refs, *risk_refs]
+                  if (r.artifact_id, r.version) not in revoked_keys}
         catalog = Catalog(host.resource_catalog)
         evidence = []
         evidence_resources = []
@@ -124,9 +137,10 @@ def build_review_material(runtime, sid, turn_id, call_id, phase, subject_ref, co
                 destination_id=catalog.destination(at_pointer(call.args, manifest.destination_parameter))
                 if manifest.destination_parameter else None,
             )
-        keys = set(unique)
+        keys = {(block.ref.artifact_id, block.ref.version) for block in evidence}
         count = runtime.store.event_count(sid, conn=conn)
         recent = runtime.store.events(sid, max(0, count - 12), 12, conn=conn)
+        cutoff = max((e.seq for e in recent if e.event_type == 'RECOVERY_COMPLETED'), default=0)
     return make(
         ContextMaterial,
         session_id=sid,
@@ -144,8 +158,9 @@ def build_review_material(runtime, sid, turn_id, call_id, phase, subject_ref, co
         subject=subject,
         mandatory_facts=facts,
         evidence=evidence,
-        lineage=[e for e in all_edges if (e.target_ref.artifact_id, e.target_ref.version) in keys],
-        recent_events=[e.model_dump(mode='json') for e in recent],
+        lineage=[e for e in all_edges if (e.source_ref.artifact_id, e.source_ref.version) in keys
+                 and (e.target_ref.artifact_id, e.target_ref.version) in keys],
+        recent_events=[e.model_dump(mode='json') for e in recent if e.seq >= cutoff],
         supplemental_attempt=0,
         allowed_transform_ids=sorted(runtime.artifacts.transforms),
         available_evidence_refs=[e.ref for e in evidence],
@@ -255,11 +270,13 @@ def _load_supplemental_evidence(runtime, sid, material, requested_refs):
     extra = list(material.evidence)
     seen = {e.ref for e in extra}
     with runtime.store.connect() as conn:
-        _, host, _ = runtime.components(sid, conn=conn)
+        state, host, policy = runtime.active(sid, material.context_version, conn)
+        if policy.policy_version != material.policy.policy_version or state['security_revision'] != material.relevant_security_revision:
+            raise RuntimeFault('STALE_CONTEXT')
         catalog = Catalog(host.resource_catalog)
         for ref in requested_refs:
             meta = runtime.artifacts.metadata(sid, ref, conn)
-            runtime.engine.model(host.host_policy.guard_destination_id, material.policy, host, [meta], use='review', catalog=catalog)
+            runtime.engine.model(host.host_policy.guard_destination_id, policy, host, [meta], use='review', catalog=catalog)
             whole = runtime.artifacts.ref(meta)
             if whole not in seen:
                 seen.add(whole)
@@ -319,8 +336,10 @@ async def run_inspection(runtime, sid, turn_id, call_id, phase, subject_ref, con
             return None, 'MISSING_EVIDENCE'
         try:
             extra = _load_supplemental_evidence(runtime, sid, material, decision.requested_evidence_refs)
-        except RuntimeFault:
-            return None, 'MISSING_EVIDENCE'
+        except RuntimeFault as exc:
+            runtime.store.event(sid, 'REVIEW_FAILED', {'reason_code': exc.code}, turn_id=turn_id, call_id=call_id,
+                                review_id=material.review_id)
+            return None, exc.code
         material = material.model_copy(update={
             'supplemental_attempt': 1,
             'evidence': extra,

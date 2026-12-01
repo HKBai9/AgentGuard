@@ -9,7 +9,8 @@ import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from agentguard.adapters.external import ExternalAgentBridge, create_external_server
-from agentguard.connect.cli import (client_config, command_for, load_environment,
+from agentguard.core.common import RuntimeFault
+from agentguard.connect.cli import (client_config, command_for, doctor, load_environment,
     merge_config, outside_tools, private_write, run_opencode)
 
 
@@ -155,6 +156,33 @@ def test_private_settings_and_env_file_never_execute_shell(tmp_path, monkeypatch
     assert 'literal-secret' not in path.read_text()
 
 
+@pytest.mark.asyncio
+async def test_doctor_forwards_only_configured_model_environment(tmp_path, monkeypatch):
+    import mcp.client.stdio as stdio
+    from agentguard.connect.profiles import initialize
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    private = tmp_path / 'private'
+    initialize(SimpleNamespace(workspace=str(workspace), directory=str(private)))
+    expected = {'AGENTGUARD_CLOUD_ENABLED': '1', 'AGENTGUARD_AGENT_API_KEY': 'fixture-agent',
+        'AGENTGUARD_GUARD_API_KEY': 'fixture-guard'}
+    for name, value in expected.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv('UNRELATED_PRIVATE_VALUE', 'fixture-unrelated')
+    connect = stdio.stdio_client
+
+    def checked_connect(server):
+        assert server.env == expected
+        return connect(server)
+
+    monkeypatch.setattr(stdio, 'stdio_client', checked_connect)
+    args = SimpleNamespace(config=str(private/'application.json'), task_file=str(private/'task.txt'),
+        env_file=None, enable_cloud=False)
+    result = await doctor(args)
+    assert result['status'] == 'READY' and result['cloud_calls'] == 0
+    assert 'guard_finalize' in result['tools']
+
+
 @pytest.mark.parametrize('released', [False, True])
 def test_launcher_never_displays_unchecked_external_output(tmp_path, monkeypatch, capsys, released):
     workspace = tmp_path/'workspace'
@@ -182,8 +210,13 @@ if os.environ.get('TEST_FINAL_RELEASE') == '1':
     child.chmod(0o700)
     monkeypatch.setattr('agentguard.connect.cli.shutil.which', lambda _: str(child))
     monkeypatch.setenv('TEST_FINAL_RELEASE', '1' if released else '0')
+    monkeypatch.setenv('AGENTGUARD_CLOUD_ENABLED', '0')
     args = SimpleNamespace(config=str(config), env_file=None, enable_cloud=False,
         task='read a file', json=True, timeout=5)
+    with pytest.raises(RuntimeFault, match='CLOUD_OPT_IN_REQUIRED'):
+        run_opencode(args)
+    assert not (tmp_path/'state').exists()
+    args.enable_cloud = True
     code = run_opencode(args)
     captured = capsys.readouterr()
     assert 'UNCHECKED_PRIVATE_MODEL_TEXT' not in captured.out

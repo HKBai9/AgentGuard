@@ -1,11 +1,12 @@
 import json
+import os
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from agentguard.core.common import RuntimeFault
-from agentguard.adapters.opencode.cli import create_native_app
+from agentguard.adapters.opencode.cli import NATIVE_MAX_REQUEST_BYTES, create_native_app
 from agentguard.adapters.opencode.host import NativeController
 from conftest import build_harness
 
@@ -40,6 +41,40 @@ def setup(tmp_path, replies, *, mode='on', guard_mode='ALLOW', secret=False, rec
 def payload(**changes):
     return {'model': 'fixture-native', 'messages': [{'role': 'user', 'content': 'FORGED_NATIVE_HISTORY'}],
         'tools': [], 'stream': True, **changes}
+
+
+@pytest.mark.asyncio
+async def test_native_body_limit_applies_while_streaming(tmp_path):
+    _, _, controller = setup(tmp_path, [])
+    app = create_native_app(controller, 'native-host-token')
+    headers = {'Authorization': 'Bearer native-host-token'}
+    mode = b'{"mode":"off"}'
+    padding = b' ' * (NATIVE_MAX_REQUEST_BYTES - len(mode))
+    consumed = []
+
+    async def parts(*chunks):
+        for chunk in chunks:
+            consumed.append(len(chunk))
+            yield chunk
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://native') as client:
+        response = await client.post('/mode', headers={'Content-Length': str(NATIVE_MAX_REQUEST_BYTES + 1)},
+            content=parts(mode))
+        assert response.status_code == 401 and not consumed
+        response = await client.post('/mode', headers={**headers, 'Content-Length': str(NATIVE_MAX_REQUEST_BYTES + 1)},
+            content=parts(mode))
+        assert response.status_code == 413 and not consumed
+        response = await client.post('/mode', headers={**headers, 'Content-Length': 'invalid'}, content=parts(mode))
+        assert response.status_code == 400 and not consumed
+
+        for extra_headers in ({}, {'Content-Length': str(len(mode))}):
+            consumed.clear()
+            response = await client.post('/mode', headers={**headers, **extra_headers},
+                content=parts(mode, padding, b' ', b'   '))
+            assert response.status_code == 413 and response.json()['error']['message'] == 'CONTENT_TOO_LARGE'
+            assert consumed == [len(mode), len(padding), 1] and controller.mode == 'on'
+        response = await client.post('/mode', headers=headers, content=parts(mode, padding))
+        assert response.status_code == 200 and controller.mode == 'off'
 
 
 @pytest.mark.asyncio
@@ -165,7 +200,10 @@ async def test_switch_same_chat_applies_next_input_and_preserves_other_chat(tmp_
             json={'mode': 'off', 'native_id': 'ses_current'})
         assert response.status_code == 200 and response.json()['mode'] == 'off'
     assert controller.get('ses_current') is protected and protected.mode == 'on'
+    assert response.json()['default_mode'] == 'on'
     assert controller.status('ses_other')['mode'] == 'on'
+    await controller.submit('ses_new', 'Start an independent task.')
+    assert controller.get('ses_new').mode == 'on'
     await controller.submit('ses_current', task)  # Same prompt, same OpenCode chat.
     assert controller.get('ses_current').mode == 'off'
     await controller.turn('ses_current', 'request-03', payload())
@@ -176,7 +214,7 @@ async def test_switch_same_chat_applies_next_input_and_preserves_other_chat(tmp_
     await controller.turn('ses_current', 'request-05', payload())
     assert len(h.effects) == 1 and controller.status('ses_current')['blocked'] == 1
     assert controller.get('ses_current').runtime_id != protected.runtime_id
-    assert set(controller.tasks) == {'ses_current', 'ses_other'}
+    assert set(controller.tasks) == {'ses_current', 'ses_other', 'ses_new'}
     async with controller.get('ses_current').lock:
         with pytest.raises(RuntimeFault, match='TASK_BUSY'):
             await controller.switch('off', 'ses_current')
@@ -332,6 +370,7 @@ def test_install_native_project_profile_has_no_provider_secret_and_backs_up(tmp_
     monkeypatch.setattr('agentguard.adapters.opencode.cli.subprocess.check_output',lambda *a,**k:'1.19.4\n')
     monkeypatch.setattr('agentguard.adapters.opencode.cli.find_sdk',lambda:'file:///private/sdk.js')
     install(SimpleNamespace(config=str(config),env_file=None,project=str(root)))
+    assert os.environ['AGENTGUARD_CLOUD_ENABLED'] == '0'
     profile=json.loads((root/'opencode.json').read_text())
     assert profile['provider']['agentguard']['options']['apiKey']=='BOUNDARY_PLUGIN_REQUIRED'
     assert profile['enabled_providers']==['agentguard']
@@ -350,6 +389,32 @@ def test_install_native_project_profile_has_no_provider_secret_and_backs_up(tmp_
     assert global_profile['plugin']==profile['plugin']
     assert json.loads((tmp_path/'state/native-project/application.json').read_text())['workspace']==str(root)
     assert json.loads(capsys.readouterr().out)['configuration']==str(tmp_path/'home/.config/opencode')
+
+
+def test_native_launch_requires_explicit_cloud_opt_in_before_start(tmp_path, monkeypatch):
+    from agentguard.adapters.opencode.cli import prepare
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    config = tmp_path / 'settings.json'
+    config.write_text(json.dumps({'workspace': str(workspace), 'state_directory': str(tmp_path / 'state'),
+        'guard': {'api_key_env': 'TEST_GUARD_KEY'}, 'agent': {'api_key_env': 'TEST_AGENT_KEY'}}))
+    env = tmp_path / 'credentials.env'
+    env.write_text("TEST_GUARD_KEY='fixture'\nTEST_AGENT_KEY='fixture'\nAGENTGUARD_CLOUD_ENABLED=1\n")
+    monkeypatch.setenv('TEST_GUARD_KEY', 'fixture')
+    monkeypatch.setenv('TEST_AGENT_KEY', 'fixture')
+    monkeypatch.setenv('AGENTGUARD_CLOUD_ENABLED', '0')
+    # Stop at local binary discovery on the explicitly enabled path.
+    def no_binary():
+        raise RuntimeFault('OPENCODE_VERSION_REQUIRES_1_19_4')
+    monkeypatch.setattr('agentguard.adapters.opencode.cli.require_opencode_binary', no_binary)
+    with pytest.raises(RuntimeFault, match='CLOUD_OPT_IN_REQUIRED'):
+        prepare(config, env, 'on')
+    monkeypatch.delenv('AGENTGUARD_CLOUD_ENABLED')
+    with pytest.raises(RuntimeFault, match='CLOUD_OPT_IN_REQUIRED'):
+        prepare(config, None, 'off')
+    with pytest.raises(RuntimeFault, match='OPENCODE_VERSION_REQUIRES_1_19_4'):
+        prepare(config, env, 'on')
+    assert not (tmp_path / 'state').exists()
 
 
 @pytest.mark.asyncio

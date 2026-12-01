@@ -3,8 +3,7 @@
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 ![Wire Contract](https://img.shields.io/badge/Wire%20Contract-0.1-0A7EA4)
-![Tests](https://img.shields.io/badge/Tests-472%20Passed%20%281%20Live%20Skipped%29-2EA44F)
-![Runtime Batch Speedup](https://img.shields.io/badge/Batch%20Latency-2.70x%20Faster%20%283.34s%E2%86%921.24s%29-FF6F00)
+[![CI](https://github.com/HKBai9/AgentGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/HKBai9/AgentGuard/actions/workflows/ci.yml)
 
 > **第九届浙江省大学生网络与信息安全竞赛 · 网络安全作品挑战赛（自主命题 · 人工智能安全方向）**  
 > 一句话核心问题：**大模型越狱是“说错话”，Agent 边界逃逸是“做错事”。**
@@ -103,7 +102,7 @@ flowchart LR
 
 ## 三、重构量化对比与实测验证数据
 
-围绕**内部工程解耦、热路径性能优化与消除 `v1`/`v2`/`legacy` 架构割裂**完成两轮系统性重构，详细分析见 [架构统一与重构报告](docs/REFACTORING_REPORT.md) 与 [CHANGELOG](CHANGELOG.md)：
+以下为重构时的历史测量。2026-12-02 在同机交替复测，两个提交各跑五批，20 调用批次耗时中位数从 4.018 秒降至 2.852 秒。各宿主的默认权限和覆盖入口见对照文档。[安全复核与竞品对照](docs/COMPETITIVE_EDGE.md) · [重构记录](docs/REFACTORING_REPORT.md)
 
 ### 3.1 离线 Runtime 20 并发调用性能对比（`tools/release/measure_runtime.py`）
 
@@ -120,7 +119,7 @@ flowchart LR
 
 | 验证项目 | 命令 | 实测结果 |
 |---|---|---|
-| **全量单元测试与集成测试** | `python -m pytest` | **472 项全绿**（471 passed, 1 skipped[需线上工厂配置], 0 failed：`local` 141 + `contracts-runtime` 90 + `guard-host` 124 + `integration` 117） |
+| **重构提交的单元测试与集成测试** | `python -m pytest` | 471 项通过，1 项需要线上工厂配置而跳过 |
 | **发布门禁与洁净 Wheel 冒烟** | `python tools/release/verify_runtime.py` | **9 / 9 检查 PASS**（含 `wheel-build`、`wheel-install` 与独立导入 `installed_smoke.py`） |
 | **评测台 WebUI 与前端协议单测** | `test_webui.py` + `node --test test_*.cjs` | **WebUI 12/12 + Node 18/18 通过**（另 `test_eval.py` 18 项非外部沙箱评分单测全通） |
 
@@ -156,8 +155,8 @@ flowchart LR
 
 - **推荐展示方式（双 Agent 同题并排对照）**：
   1. **主场景 — 8510 隔离双组对照实演台**（`python3 benchmarks/opencode_safety/cli.py serve`）：同一模型与任务提示词，左侧 **OFF（直连执行）** 与右侧 **ON（AgentGuard 防护）** 并排实时运行，直观呈现文件快照、收件拦截、Guard 审查与恢复握手（支持一键切到真实历史记录防网络抖动）。
-  2. **终端加分镜头 — 双窗口 OpenCode 实机对照**（`bash ../ai/bin/run_native_opencode_pair.sh`）：真实终端并排展示底部原生 **ON/OFF 开关（`F6` 热切换）** 与 `/guard` 审计面板。
-- **演示 Agent 选型**：**首选 OpenCode**（仓库已实现 100% 全链路原生闭环 + `F6` 可视开关 + 65 例沙箱对照台，且开源可控、无闭源账号风控断连风险）；Claude Code / Cursor / VS Code 等则通过标准 MCP 连接器（`agentguard-connect`）覆盖工具调用与显式输出边界。
+  2. **终端双窗口 OpenCode 实机对照**。安装当前构建后，使用 `agentguard-opencode-pair` 并显式启用模型调用；工作区包装脚本支持 `bash ../ai/bin/run_native_opencode_pair.sh support --enable-cloud`。[原生指南](docs/guide/OPENCODE_NATIVE.md)
+- OpenCode 1.19.4 的受管 profile 可以展示模型输入、注册工具、最终输出与恢复。65 个用例是评测目录的规模。标准 MCP 客户端只覆盖注册工具与显式提交的输出，客户端自己的工具和可见回复需要另行验证。[接入范围](docs/guide/AGENT_INTEGRATION.md)
 
 ---
 

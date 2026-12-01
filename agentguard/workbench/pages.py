@@ -56,19 +56,21 @@ def render_integration(st):
     st.code(shlex.join(prefix + ['check'] + common), language='bash')
     st.subheader('2 · 导出与连接')
     output = st.text_input('新配置包目录（工具根目录之外）', '/private/agentguard-bundle')
-    st.caption('bundle 本身不调用模型；--enable-cloud 使生成的连接配置能在用户执行任务时调用模型。')
-    st.code(shlex.join(prefix + ['bundle'] + common + ['--enable-cloud', '--output', output]), language='bash')
+    enable_cloud = st.checkbox('在生成的命令中显式启用云模型')
+    cloud_flag = ['--enable-cloud'] if enable_cloud else []
+    st.caption('导出配置包不调用模型。启动时可通过私有环境中的 AGENTGUARD_CLOUD_ENABLED=1 授权。')
+    st.code(shlex.join(prefix + ['bundle'] + common + cloud_flag + ['--output', output]), language='bash')
     if client == 'opencode-native':
         command = [python, '-I', '-m', 'agentguard.adapters.opencode.cli', 'launch', '--config', config]
         if env_file:
             command += ['--env-file', env_file]
-        st.code(shlex.join(command), language='bash')
+        st.code(shlex.join(command + cloud_flag), language='bash')
         st.write('原生窗口默认 ON，F6 或点击切换当前会话，/guard 查看防护状态。原生工具需通过可信注册表接入。')
     else:
         command = prefix + ['doctor', '--config', config, '--task-file', task_file]
         if env_file:
             command += ['--env-file', env_file]
-        st.code(shlex.join(command + ['--enable-cloud']), language='bash')
+        st.code(shlex.join(command + cloud_flag), language='bash')
         st.write('doctor 实际验证 MCP 握手，模型调用为零。client.json 按目标客户端格式合并；每任务建立独立连接。')
     st.subheader('3 · 验收宿主边界')
     st.write('依次验证正常读写、越界拒绝、FINAL 拒绝、断线后不自动重放。完整宿主还需验证模型实际输入和恢复清空后的 ACK。')

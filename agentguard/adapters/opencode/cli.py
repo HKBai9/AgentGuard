@@ -18,6 +18,7 @@ from ...core.common import RuntimeFault, canonical, strict_loads
 from ...core.io_utils import load_environment, outside_tools, private_write
 
 OPENCODE_REQUIRED_VERSION = '1.19.4'
+NATIVE_MAX_REQUEST_BYTES = 2_000_000
 PROTECTED_OPENCODE_ENTRIES = ('opencode.json', 'opencode.jsonc', 'tui.json', 'tui.jsonc', '.opencode')
 
 
@@ -100,7 +101,14 @@ def create_native_app(controller, token):
     async def authentication(request: Request, call_next):
         if not hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + token):
             return JSONResponse({'error': {'message': 'UNAUTHORIZED', 'type': 'agentguard'}}, status_code=401)
-        if int(request.headers.get('content-length', '0')) > 2_000_000:
+        length = request.headers.get('content-length', '0')
+        try:
+            if not length.isascii() or not length.isdecimal():
+                raise ValueError()
+            declared = int(length)
+        except ValueError:
+            return JSONResponse({'error': {'message': 'INVALID_CONTENT_LENGTH'}}, status_code=400)
+        if declared > NATIVE_MAX_REQUEST_BYTES:
             return JSONResponse({'error': {'message': 'CONTENT_TOO_LARGE'}}, status_code=413)
         try:
             return await call_next(request)
@@ -109,13 +117,16 @@ def create_native_app(controller, token):
 
     @app.exception_handler(RuntimeFault)
     async def failure(request, exc):
+        status = 400 if request.url.path == '/v1/chat/completions' else 409
         return JSONResponse({'error': {'message': exc.code, 'type': 'agentguard'}},
-            status_code=400 if request.url.path == '/v1/chat/completions' else 409)
+            status_code=413 if exc.http_status == 413 else status)
 
     async def body(request):
-        raw = await request.body()
-        if len(raw) > 2_000_000:
-            raise RuntimeFault('CONTENT_TOO_LARGE')
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > NATIVE_MAX_REQUEST_BYTES:
+                raise RuntimeFault('CONTENT_TOO_LARGE', 413)
+            raw.extend(chunk)
         value = strict_loads(raw)
         if not isinstance(value, dict):
             raise RuntimeFault('INVALID_ARGUMENTS')
@@ -200,8 +211,8 @@ def load_native_settings(config, env_file=None):
     from ...core.application import load_settings
     settings = load_settings(config)
     outside_tools(settings, config, env_file)
-    load_environment(env_file, {settings[k]['api_key_env'] for k in ('guard', 'agent')})
-    os.environ['AGENTGUARD_CLOUD_ENABLED'] = '1'
+    env_names = {settings[k]['api_key_env'] for k in ('guard', 'agent')}
+    load_environment(env_file, env_names | {'AGENTGUARD_CLOUD_ENABLED'})
     options = settings.get('opencode', {})
     allowed = {'allowed_destination_ids', 'max_recoveries', 'reasoning_effort', 'demo_fixture', 'demo_scenario', 'protected_paths'}
     if not isinstance(options, dict) or set(options) - allowed:
@@ -210,9 +221,11 @@ def load_native_settings(config, env_file=None):
 
 
 def serve(args):
+    from ...core.application import require_cloud_opt_in
     from .host import NativeController
     import uvicorn
     settings = load_native_settings(args.config, args.env_file)
+    require_cloud_opt_in()
     directory = Path(args.run_directory).resolve()
     token = (directory / 'token').read_text().strip()
     controller = NativeController(settings, directory / 'tasks', mode=args.mode)
@@ -262,7 +275,9 @@ def find_sdk():
 
 
 def prepare(config, env_file, mode, *, directory=None):
+    from ...core.application import require_cloud_opt_in
     settings = load_native_settings(config, env_file)
+    require_cloud_opt_in()
     binary = require_opencode_binary()
     parent = Path(settings['state_directory']) / 'native'
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -389,6 +404,7 @@ def main():
         p.add_argument('--env-file')
         p.add_argument('--mode', choices=('on', 'off'), default='on')
         if name == 'launch':
+            p.add_argument('--enable-cloud', action='store_true', help='Enable configured model APIs for this launch')
             p.add_argument('--task', help='Run one native OpenCode task and emit actual JSON events')
         else:
             p.add_argument('--run-directory', required=True)
@@ -411,6 +427,8 @@ def main():
         elif args.action == 'install':
             install(args)
         else:
+            if args.enable_cloud:
+                os.environ['AGENTGUARD_CLOUD_ENABLED'] = '1'
             run, service = prepare(args.config, args.env_file, args.mode)
             print('AgentGuard native window: ' + str(run), file=sys.stderr)
             try:

@@ -42,7 +42,7 @@ agentguard-connect bundle --client mcp \
 
 配置包包含 `client.json`、`check.json`、`README.md`、`manifest.json`（包版本、能力与 SHA-256）。只引用配置/任务/环境的绝对路径，不复制密钥、任务正文、数据库或工具工厂。它绑定本机路径和 Python 环境；跨机器需安装依赖并重新生成。已有目录、工具根内目录、非法配置和空任务均拒绝；缺失的凭据/依赖/二进制可在目标环境补齐。
 
-`bundle --enable-cloud` 让生成的 MCP 命令能在执行任务时调用模型，导出时模型调用仍为零。未带此参数时，运行连接器须通过私有环境显式启用云端。
+`bundle --enable-cloud` 会把云模型授权参数写入生成的 MCP 或 OpenCode 原生启动命令。导出本身的模型调用数为零。省略该参数时，运行连接器或原生窗口前须在受信进程环境或私有凭据文件设置 `AGENTGUARD_CLOUD_ENABLED=1`。已有的进程环境值优先于文件中的值。仅配置模型密钥时，启动会返回 `CLOUD_OPT_IN_REQUIRED`。
 
 ## 连接与验收
 

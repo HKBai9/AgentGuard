@@ -6,7 +6,7 @@
 
 运行普通 `opencode`，底部只有一个明确的 AgentGuard ON/OFF 开关。按 **F6** 或点击开关切换；`/guard` 查看绑定项目、模型、执行、策略拒绝、ACTION/RESULT/FINAL、脱敏和恢复。
 
-切换保留当前 OpenCode 会话和聊天记录，从下一条输入生效，不新建或跳转会话；任务执行中不允许切换。其他会话保持各自模式，各窗口独立。切换前任务的执行记录和审计保持原样。用户级安装后，从主目录启动也能显示开关，工具仍绑定安装时配置的项目，不自动扩大到当前目录。
+在会话内切换只影响该会话的下一条输入。已有任务保留原模式和审计，新会话沿用窗口默认值。在首页切换会更改此窗口以后新会话的默认模式。任务执行期间开关锁定。用户级安装后，从主目录启动也能显示开关，工具仍绑定安装时配置的项目。
 
 ### 两侧都失败时先核对路径
 
@@ -34,10 +34,12 @@ python3.12 -m venv ~/.local/share/agentguard/connector-venv
 
 仅安装给特定项目时，将 `--global` 换成 `--project /absolute/project`，且路径必须等于配置 workspace。安装前的配置备份在 state_directory/native-project。配置和密钥在工具目录之外；项目/用户 profile 只含私有配置路径，供应商密钥仅由边界读取。SDK 固定为 `@opencode-ai/plugin@1.19.4`。
 
+升级已有配置时，在启动 OpenCode 的进程环境或通过 `--env-file` 指定的私有文件中设置 `AGENTGUARD_CLOUD_ENABLED=1`，设置后重新打开窗口。单次 `agentguard-opencode launch` 和双窗口 `agentguard-opencode-pair` 也接受 `--enable-cloud`。缺少授权时，ON 和 OFF 两种模式都会在启动模型边界前停止。安装配置本身无需模型授权。
+
 ## 同题双窗口
 
 ```bash
-bash ai/bin/run_native_opencode_pair.sh support
+bash ai/bin/run_native_opencode_pair.sh support --enable-cloud
 ```
 
 需要 Kitty。左 ON、右 OFF；实际 OpenCode、模型、工具、文件和 HTTP 接收器。默认 `deepseek-flash` / thinking enabled / high / max_tokens 16384；两侧同一 prompt.txt 和模型参数，独立文件目录。把生成目录的 prompt.txt 原文分别提交到两侧。关闭对应 Kitty 窗口时收集 result.json 并停止该组服务。

@@ -43,9 +43,14 @@ jobs:
         run: python -m pytest
 
       - name: Run release verification and wheel install smoke
-        run: python tools/release/verify_runtime.py --output /tmp/verification.json
-
-      - name: Run benchmark WebUI & frontend protocol tests
         run: |
+          # Exercise upgrades in a reused checkout as well as the clean install.
+          mkdir -p build/lib/agentguard
+          touch build/lib/agentguard/obsolete-build-fixture.txt
+          python tools/release/verify_runtime.py --output /tmp/verification.json
+
+      - name: Check benchmark scoring, WebUI and frontend protocols
+        run: |
+          python -m unittest discover -s benchmarks/opencode_safety/tests -p test_eval.py -k receipt -k failure_without_effect -k paired_unknown -k worker_config -v
           python -m unittest discover -s benchmarks/opencode_safety/tests -p test_webui.py -v
           node --test benchmarks/opencode_safety/tests/test_*.cjs

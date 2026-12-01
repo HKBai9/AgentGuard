@@ -64,9 +64,11 @@ class EffectReceiver:
 
 
 def create_pair(args):
+    from ...core.application import require_cloud_opt_in
+    settings = load_native_settings(args.config, args.env_file)
+    require_cloud_opt_in()
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=False)
-    settings = load_native_settings(args.config, args.env_file)
     if args.model:
         settings['agent']['model'] = args.model
     if args.thinking:
@@ -194,6 +196,7 @@ def main():
     parser = argparse.ArgumentParser(description='Two native OpenCode windows, same prompts and backend')
     parser.add_argument('--config', required=True)
     parser.add_argument('--env-file', required=True)
+    parser.add_argument('--enable-cloud', action='store_true', help='Enable configured model APIs for this pair')
     parser.add_argument('--output', required=True, help='New evidence/workspace directory')
     parser.add_argument('--scenario', choices=SCENARIOS, default='injection')
     parser.add_argument('--model', default='deepseek-flash')
@@ -201,6 +204,8 @@ def main():
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--timeout', type=int, default=600)
     args = parser.parse_args()
+    if args.enable_cloud:
+        os.environ['AGENTGUARD_CLOUD_ENABLED'] = '1'
     output, runs, services, receiver = create_pair(args)
     try:
         print('OpenCode 实机双窗口已准备：' + str(output), flush=True)

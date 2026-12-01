@@ -32,7 +32,7 @@ agentguard-connect run-opencode \
   --task '读取 /absolute/workspace/readme.txt，生成摘要并写入 /absolute/workspace/summary.txt'
 ```
 
-在桌面项目中也可以用 `bash ai/bin/run_guarded_opencode.sh '任务'`。此脚本调用安装包，不使用实验桥。
+在桌面工作区根目录也可以用 `bash ai/bin/run_guarded_opencode.sh '任务' --enable-cloud`。此脚本调用安装包；也可在受信环境或指定的私有环境文件中提供启用开关。
 
 启动器冻结任务到私有运行目录，启动全新的 OpenCode chat，选择 `agentguard` agent，仅开放 `agentguard_*` MCP 工具，拒绝原生工具、其他 MCP 工具和委派。使用 `--pure` 及独立 XDG/配置路径；每次有独立 Runtime 库，不争用网页网关的数据库。默认最多 600 秒，可用 `--timeout` 调整。
 

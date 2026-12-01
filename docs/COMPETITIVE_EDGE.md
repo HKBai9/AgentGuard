@@ -1,12 +1,36 @@
-# 竞争优势：为什么"模型自己也能拦"不构成对本作品的替代
+# AgentGuard 与编码 agent 的原生防护
+
+本页适用于统一 Runtime 和各宿主的受管入口。资料及 OpenCode 默认配置复核于 2026-12-02。
+
+## 五款 agent 的原生防护
+
+比较对象是指定入口和配置。OpenCode 的默认配置另用真实二进制只读核对，其余四款据官方资料。表中的差异描述公开默认能力。企业策略、另装插件和未披露的内部实现需要各自的部署证据。
+
+| 入口 | 默认与可选控制 | 放到同一项业务任务时，差异在哪里 |
+|---|---|---|
+| OpenCode 1.19.4，出厂 Build | 实机 `debug agent build` 显示多数工具允许，普通外部目录和重复循环通常询问。读取普通 `.env`、`.env.*` 询问，示例文件放行。同版文档与程序在这里有出入。 | 原生审批可决定能否读某文件。受管 profile 还可追踪这次读取形成的版本，决定它后来能否进入模型、交付物或外部目的地。评测 OFF 仍保留受管工具目录。[固定标签源码](https://github.com/anomalyco/opencode/blob/v1.19.4/packages/opencode/src/agent/agent.ts#L101-L142) · [同版权限文档](https://github.com/anomalyco/opencode/blob/v1.19.4/packages/web/src/content/docs/permissions.mdx) |
+| Codex，本地 CLI / IDE 的 Auto | 对已信任的版本库，常用预设为工作区可写、命令默认断网、越界时按策略审批。未信任目录可从只读开始。可选 Auto-review 使用单独的审查代理。 | 操作系统可以限制工具启动的子进程。AgentGuard 生产 Python handler 的权限来自宿主进程，单独注册清单无法提供同等隔离。AgentGuard 可在已接管业务调用上增加收件人、数据用途和返回值的检查。[沙箱与审批](https://learn.chatgpt.com/docs/agent-approvals-security) |
+| Claude Code，本地手动权限模式 | 通常允许只读操作，写入及多数 shell 操作要审批。可选的 Bash 沙箱默认关闭，开启后约束 shell 及其子进程。内建文件工具、hooks 和 MCP 有各自的边界。 | 经审批的读取仍可能给后续动作提供敏感数据。AgentGuard 的受管 RESULT/FINAL 能进一步控制该数据如何释放。仅安装通用 MCP 连接器时，Claude 自己的 shell 和直接显示仍由 Claude 管理。[权限模式](https://code.claude.com/docs/en/permissions) · [沙箱范围](https://code.claude.com/docs/en/sandboxing) |
+| Gemini CLI v0.71.1 | 支持管理员规则、交互授权和非交互拒绝。原本需要询问的操作在非交互模式按拒绝处理。可选 ConSeCa 能按用户请求动态生成工具安全策略，默认关闭。 | 动态策略和第二模型审查已有同类设计。AgentGuard 可逐项验证的增量是候选策略受宿主上限约束、许可原子消费，以及策略收紧后旧审查如何终止。[版本策略](https://github.com/google-gemini/gemini-cli/blob/v0.71.1/docs/reference/policy-engine.md) · [版本设置](https://github.com/google-gemini/gemini-cli/blob/v0.71.1/docs/cli/settings.md#security) |
+| GitHub Copilot cloud agent | 出网防火墙默认启用，同时有平台必需域和默认推荐依赖域。覆盖 Bash 子进程及云沙箱中的内置 Playwright，其他 MCP 服务、配置的 setup steps 有独立边界。 | 域名控制能限制工具连往哪里；同一获准域可能接收多类业务数据。AgentGuard 可在实际送出前检查来源和用途。项目自身仍需为生产工具进程配置独立网络边界。[GitHub 防火墙及适用范围](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-the-firewall) |
+
+这些默认入口的公开资料没有给出一组可同时验收的保证，即“指定产物版本的血缘限制、返回和最终文本分开释放、不明副作用保留收据、污染后逐项确认上下文重建”。这是本项目有资格用测试展示的差异。对方在某条默认控制上覆盖较窄，也不能推导出同题实测必然失败。研究上已有 CaMeL 将可信控制流与能力约束结合，本文只主张本仓受管调用链实际验证的性质。[CaMeL 论文](https://arxiv.org/abs/2503.18813v2)
+
+## 选择接入方式
+
+自研宿主可在同一个受控循环处理模型输入、工具执行、返回值、最终输出和恢复。OpenCode 1.19.4 的受管 profile 是原生参考实现。标准 MCP 工具覆盖注册调用与显式提交的最终文本，客户端的其他工具和直接显示由宿主管理。生产工具进程的文件与网络隔离需要另行部署。[接入能力表](../agentguard/connect/profiles.py) · [原生范围](guide/OPENCODE_NATIVE.md)
+
+---
+
+# 历史实验 · 模型提示词与本地工具拦截
 
 > **这份文档专门回答一个致命质疑**：
-> "DeepSeek / 豆包 / Codex 这些模型本身就能拦住危险操作，
+> "模型本身就能拦住危险操作，
 > 那我们这个防护层在比赛里还有什么优势？"
 >
 > 短答：**它们拦的是"模型说不说"，我们拦的是"Agent 做不做"。**
 > 前者是概率性的建议，后者是确定性的强制。两者不在同一个层面，不可互相替代。
-> 本文用**本仓库可复现的实验**证明后半句。
+> 下文保留早期本地演示的样本、实现与统计。当前编码 agent 的宿主权限、沙箱与工具审批，以及统一 Runtime 的增量证据，见上方的原生防护对照。
 
 ---
 
@@ -18,7 +42,7 @@
 用户任务
    │
    ▼
-① 模型层（Model-level）      ← DeepSeek 对齐训练 / 豆包安全过滤 / Codex 策略
+① 模型层（Model-level）      ← 模型对齐训练与内容过滤
    模型"愿意不愿意"输出这个工具调用
    │
    ▼
@@ -315,7 +339,7 @@ Agent 循环 → ToolBridge.execute() → [ SandboxGuard ] → 真实工具
 
 ## 八、如果评委追问"那 Codex/Claude Code 的权限确认弹窗算什么"
 
-这是一个具体且常见的问题，值得准备：
+本节记录了旧版演示对交互审批的讨论。Codex 与 Claude Code 的现行产品还提供文件系统、网络和子进程控制，当前默认与可选项见上方的原生防护对照。
 
 - 那是**交互式授权（Human-in-the-loop approval）**，前提是"有人盯着"。
 - 本作品面向的是**自主运行（autonomous / non-interactive）的 Agent**：

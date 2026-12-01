@@ -14,13 +14,15 @@ from ..core.common import RuntimeFault, canonical, strict_loads
 from ..core.io_utils import load_environment, outside_tools, private_write, terminate_process_group
 
 
+def model_environment_names(settings):
+    return {'AGENTGUARD_CLOUD_ENABLED', settings['guard']['api_key_env'], settings['agent']['api_key_env']}
+
+
 def settings_for(args):
     from ..core.application import load_settings
     settings = load_settings(args.config)
     outside_tools(settings, args.config, getattr(args, 'task_file', None), args.env_file)
-    allowed = {settings[k]['api_key_env'] for k in ('guard', 'agent')}
-    allowed.add('AGENTGUARD_CLOUD_ENABLED')
-    load_environment(args.env_file, allowed)
+    load_environment(args.env_file, model_environment_names(settings))
     if args.enable_cloud:
         os.environ['AGENTGUARD_CLOUD_ENABLED'] = '1'
     return settings
@@ -105,10 +107,14 @@ async def serve(args):
 async def doctor(args):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-    settings_for(args)
+    settings = settings_for(args)
     command = command_for(args)
+    # MCP strips application environment variables by default. Forward only
+    # the model settings this trusted child would read from its private file.
+    model_env = {k: os.environ[k] for k in model_environment_names(settings) if k in os.environ}
+    server = StdioServerParameters(command=command[0], args=command[1:], env=model_env)
     async with asyncio.timeout(30):
-        async with stdio_client(StdioServerParameters(command=command[0], args=command[1:])) as (read, write):
+        async with stdio_client(server) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 catalog = await session.list_tools()
@@ -121,7 +127,10 @@ async def doctor(args):
 
 
 def run_opencode(args):
+    from ..core.application import require_cloud_opt_in
     settings = settings_for(args)
+    # The external process contacts its provider before it calls any MCP tool.
+    require_cloud_opt_in()
     if args.timeout <= 0:
         raise ValueError('Timeout must be positive')
     binary = shutil.which('opencode')
