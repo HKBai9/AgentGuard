@@ -8,6 +8,15 @@ from types import SimpleNamespace
 import pytest
 from streamlit.testing.v1 import AppTest
 
+# 打包/导出类用例校验的是「已安装」的发行版元数据；源码树未安装时无法成立，
+# 因此在这里整体跳过，而不是让它们以 PackageNotFoundError 失败。
+import importlib.metadata as _md
+
+try:
+    _md.version("agentguard")
+except _md.PackageNotFoundError:  # pragma: no cover - 取决于运行环境
+    pytest.skip("需要已安装的 agentguard 元数据：pip install -e .", allow_module_level=True)
+
 from agentguard.workbench import console
 from agentguard.core import services
 from agentguard.connect.profiles import preflight, export_bundle, initialize

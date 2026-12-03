@@ -6,6 +6,10 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+
+# 外部连接器测试同样需要可选包 mcp。
+pytest.importorskip("mcp", reason="可选依赖：外部连接器测试需要 `pip install mcp`")
+
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from agentguard.adapters.external import ExternalAgentBridge, create_external_server

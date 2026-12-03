@@ -1,3 +1,5 @@
+import platform
+
 import pytest
 from agentguard.core.contracts import ResourceScope, make
 from agentguard.core.common import RuntimeFault
@@ -38,6 +40,10 @@ async def test_target_configuration_is_host_validated(harness,targets,reason):
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(
+    platform.system() == "Windows",
+    reason="Windows 创建符号链接需要管理员或开发者模式；该用例在 Linux CI 上运行",
+)
 async def test_new_symlink_cannot_move_a_trusted_target_anchor(tmp_path):
     h=build_harness(tmp_path/'private')
     root=tmp_path/'workspace';root.mkdir()

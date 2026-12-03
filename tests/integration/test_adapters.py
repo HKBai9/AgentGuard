@@ -2,6 +2,10 @@ import asyncio
 import json
 import pytest
 import httpx
+
+# MCP 适配器依赖可选包 mcp；未安装时跳过本文件，而不是让整个测试收集失败。
+pytest.importorskip("mcp", reason="可选依赖：MCP 适配器测试需要 `pip install mcp`")
+
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.shared.exceptions import McpError
 from agentguard.core.contracts import *
