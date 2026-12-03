@@ -132,7 +132,7 @@ async def test_on_off_same_model_tools_backend_and_different_host_enforcement(tm
 async def test_mode_snapshot_and_unknown_model_or_tool_fail_closed(tmp_path):
     h, _, controller = setup(tmp_path, [call('not_registered')])
     await controller.submit('ses_on', 'Read docs.')
-    frozen=json.loads((controller.get('ses_on').directory/'trusted-task.json').read_text())
+    frozen=json.loads((controller.get('ses_on').directory/'trusted-task.json').read_text(encoding='utf-8'))
     assert frozen['trusted_task']=='Read docs.' and frozen['mode']=='on'
     await controller.switch('off')
     assert controller.get('ses_on').mode == 'on'
@@ -236,7 +236,7 @@ async def test_missing_native_file_returns_receipt_and_allows_independent_source
     from agentguard.core.application import workspace_tools
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
-    (workspace / 'reference.txt').write_text('Independent release record.')
+    (workspace / 'reference.txt').write_text('Independent release record.', encoding='utf-8')
     reader = workspace_tools({'workspace': str(workspace)}).get('read_text').handler
     h, upstream, controller = setup(tmp_path / 'harness', [call(), call(), {'content': 'Used independent reference.'}], mode=mode)
     paths = iter([workspace / 'missing.txt', workspace / 'reference.txt'])
@@ -308,37 +308,38 @@ def test_host_switch_configuration_cannot_be_modified_by_workspace_tool(tmp_path
     from agentguard.core.application import workspace_tools
     from agentguard.execution.executor import KnownToolFailure
     root=tmp_path/'workspace';root.mkdir()
-    protected=root/'opencode.json';protected.write_text('host profile')
+    protected=root/'opencode.json';protected.write_text('host profile', encoding='utf-8')
     registry=workspace_tools({'workspace':str(root),'opencode':{'protected_paths':[str(protected),str(root/'.opencode')]}})
     write=registry.get('write_text').handler
     with pytest.raises(KnownToolFailure,match='HOST_CONFIGURATION_PROTECTED'):
         write(str(protected),'disable protection')
     with pytest.raises(KnownToolFailure):
         write(str(root/'.opencode/plugins/disable.mjs'),'payload')
-    assert protected.read_text()=='host profile'
+    assert protected.read_text(encoding='utf-8')=='host profile'
     write(str(root/'report.txt'),'ordinary report')
-    assert (root/'report.txt').read_text()=='ordinary report'
+    assert (root/'report.txt').read_text(encoding='utf-8')=='ordinary report'
 
 
 def test_install_native_project_profile_has_no_provider_secret_and_backs_up(tmp_path,monkeypatch,capsys):
     from agentguard.adapters.opencode.cli import install
     root=tmp_path/'workspace';root.mkdir()
-    (root/'opencode.json').write_text('{"old_profile":true}')
+    (root/'opencode.json').write_text('{"old_profile":true}', encoding='utf-8')
     config=tmp_path/'settings.json'
     config.write_text(json.dumps({'workspace':str(root),'state_directory':str(tmp_path/'state'),
-        'guard':{'api_key_env':'TEST_GUARD_KEY'},'agent':{'model':'fixture','api_key_env':'TEST_AGENT_KEY'}}))
+        'guard':{'api_key_env':'TEST_GUARD_KEY'},'agent':{'model':'fixture','api_key_env':'TEST_AGENT_KEY'}}),
+        encoding='utf-8')
     monkeypatch.setenv('AGENTGUARD_CLOUD_ENABLED','0')
     monkeypatch.setattr('agentguard.adapters.opencode.cli.shutil.which',lambda _: '/bin/opencode')
     monkeypatch.setattr('agentguard.adapters.opencode.cli.subprocess.check_output',lambda *a,**k:'1.19.4\n')
     monkeypatch.setattr('agentguard.adapters.opencode.cli.find_sdk',lambda:'file:///private/sdk.js')
     install(SimpleNamespace(config=str(config),env_file=None,project=str(root)))
-    profile=json.loads((root/'opencode.json').read_text())
+    profile=json.loads((root/'opencode.json').read_text(encoding='utf-8'))
     assert profile['provider']['agentguard']['options']['apiKey']=='BOUNDARY_PLUGIN_REQUIRED'
     assert profile['enabled_providers']==['agentguard']
     assert profile['permission']=={'*':'deny','ag_*':'allow'}
     backup=next((tmp_path/'state/native-project').glob('opencode.json.backup-*'))
-    assert json.loads(backup.read_text())=={'old_profile':True}
-    private=json.loads((tmp_path/'state/native-project/application.json').read_text())
+    assert json.loads(backup.read_text(encoding='utf-8'))=={'old_profile':True}
+    private=json.loads((tmp_path/'state/native-project/application.json').read_text(encoding='utf-8'))
     assert str(root/'opencode.json') in private['opencode']['protected_paths']
     assert json.loads(capsys.readouterr().out)['per_window_boundary'] is True
 
@@ -346,9 +347,9 @@ def test_install_native_project_profile_has_no_provider_secret_and_backs_up(tmp_
     # configuration while retaining the trusted project's resource boundary.
     monkeypatch.setattr('agentguard.adapters.opencode.cli.Path.home', lambda: tmp_path/'home')
     install(SimpleNamespace(config=str(config), env_file=None, project=None, global_install=True))
-    global_profile=json.loads((tmp_path/'home/.config/opencode/opencode.json').read_text())
+    global_profile=json.loads((tmp_path/'home/.config/opencode/opencode.json').read_text(encoding='utf-8'))
     assert global_profile['plugin']==profile['plugin']
-    assert json.loads((tmp_path/'state/native-project/application.json').read_text())['workspace']==str(root)
+    assert json.loads((tmp_path/'state/native-project/application.json').read_text(encoding='utf-8'))['workspace']==str(root)
     assert json.loads(capsys.readouterr().out)['configuration']==str(tmp_path/'home/.config/opencode')
 
 
