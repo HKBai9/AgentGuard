@@ -13,6 +13,14 @@ headless = true
 enableCORS = true
 enableXsrfProtection = true
 
+# 固定浅色主题：结果卡片是浅色底，深色主题下会出现「白底白字」
+[theme]
+base = "light"
+primaryColor = "#2563EB"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F8FB"
+textColor = "#1F2A37"
+
 [browser]
 gatherUsageStats = false
 

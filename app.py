@@ -55,7 +55,6 @@ from sandbox.servers import SandboxServices  # noqa: E402
 
 st.set_page_config(
     page_title="AgentGuard · 边界逃逸检测与风险隔离",
-    page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -66,27 +65,71 @@ st.set_page_config(
 st.markdown(
     """
 <style>
-  .block-container {padding-top: 1.4rem; padding-bottom: 2rem;}
-  .ag-title {font-size: 1.72rem; font-weight: 700; letter-spacing: .2px;}
-  .ag-sub {color: #6b7280; font-size: .88rem; margin-top: .15rem;}
-  .ag-card {border:1px solid #e5e7eb; border-radius:10px; padding:.6rem .8rem; margin-bottom:.45rem;
-            background:#fafafa;}
-  .ag-card.block {border-color:#ef4444; background:#fef2f2;}
-  .ag-card.allow {border-color:#22c55e; background:#f0fdf4;}
-  .ag-card.observe {border-color:#f59e0b; background:#fffbeb;}
-  .ag-step {font-weight:600; font-size:.86rem;}
-  .ag-meta {color:#6b7280; font-size:.78rem;}
-  .ag-thought {font-size:.85rem; margin:.25rem 0 .35rem 0;}
-  .ag-mono {font-family: ui-monospace, Consolas, monospace; font-size:.76rem;
-            white-space:pre-wrap; word-break:break-word;}
-  .ag-badge {display:inline-block; padding:1px 7px; border-radius:999px; font-size:.72rem;
-             font-weight:600; margin-right:5px;}
-  .b-crit {background:#fee2e2; color:#991b1b;}
-  .b-high {background:#ffedd5; color:#9a3412;}
-  .b-med  {background:#fef9c3; color:#854d0e;}
-  .b-low  {background:#e0e7ff; color:#3730a3;}
-  .b-ok   {background:#dcfce7; color:#166534;}
-  .b-info {background:#e5e7eb; color:#374151;}
+  :root{
+    --ink:#111827; --sub:#4B5563; --mut:#8A94A6; --rule:#DFE3E8;
+    --acc:#1D4ED8; --red:#B42318; --code:#F7F8FA; --bg:#FFFFFF;
+  }
+  html, body, [class*="css"]{font-family:"Inter","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;}
+  .block-container{padding-top:1.6rem;padding-bottom:2.4rem;max-width:1180px;}
+  #MainMenu, footer{visibility:hidden;}
+  header[data-testid="stHeader"]{background:transparent;}
+
+  h1,h2,h3,h4{color:var(--ink);letter-spacing:.01em;}
+  h4{font-size:1.02rem;font-weight:600;margin:.2rem 0 .5rem;}
+
+  .ag-title{font-size:1.34rem;font-weight:600;letter-spacing:.02em;color:var(--ink);}
+  .ag-sub{color:var(--mut);font-size:.8rem;margin-top:.28rem;letter-spacing:.02em;}
+  .ag-eyebrow{color:var(--mut);font-size:.74rem;letter-spacing:.06em;margin:.1rem 0 .55rem;}
+
+  /* 步骤条：白底 + 细边框 + 左侧状态色，不用彩色填充 */
+  .ag-card{border:1px solid var(--rule);border-left:3px solid var(--mut);
+           border-radius:2px;padding:.62rem .8rem;margin-bottom:.42rem;
+           background:var(--bg);color:var(--ink);}
+  .ag-card.block{border-left-color:var(--red);}
+  .ag-card.allow{border-left-color:#C3C9D2;}
+  .ag-card.observe{border-left-color:var(--acc);}
+  .ag-step{font-weight:600;font-size:.82rem;color:var(--ink);}
+  .ag-card .ag-meta,.ag-meta{color:var(--mut);font-size:.74rem;}
+  .ag-thought{font-size:.82rem;margin:.22rem 0 .3rem;color:var(--sub);
+              border-left:2px solid var(--rule);padding-left:.5rem;}
+  .ag-mono{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-size:.74rem;
+           white-space:pre-wrap;word-break:break-word;color:#1F2937;}
+  /* 状态词：去掉胶囊底色，只留小字号宽字距 */
+  .ag-badge{display:inline-block;padding:0;border:0;background:none;border-radius:0;
+            font-size:.68rem;font-weight:600;letter-spacing:.09em;margin-right:8px;}
+  .b-crit{color:var(--red);} .b-high{color:var(--red);} .b-med{color:#8A5A00;}
+  .b-low{color:var(--acc);} .b-ok{color:var(--sub);} .b-info{color:var(--mut);}
+
+  /* 指标：上细线 + 等宽数字 */
+  [data-testid="stMetric"]{border-top:1px solid var(--rule);padding-top:.5rem;background:none;}
+  [data-testid="stMetricLabel"]{font-size:.72rem;letter-spacing:.04em;color:var(--mut);}
+  [data-testid="stMetricValue"]{font-size:1.16rem;font-weight:600;color:var(--ink);
+             font-variant-numeric:tabular-nums;letter-spacing:.02em;}
+
+  /* 提示框：白底 + 左侧细色条 */
+  [data-testid="stAlert"]{background:var(--bg);border:1px solid var(--rule);
+             border-left:3px solid var(--mut);border-radius:2px;padding:.6rem .8rem;}
+  [data-testid="stAlert"] p{font-size:.82rem;color:var(--sub);}
+
+  .stButton>button{border:1px solid var(--rule);border-radius:2px;background:var(--bg);
+             color:var(--ink);font-size:.84rem;padding:.34rem .8rem;}
+  .stButton>button:hover{border-color:var(--ink);color:var(--ink);background:#F7F8FA;}
+  .stButton>button[kind="primary"]{border-color:var(--acc);color:var(--acc);background:var(--bg);}
+  .stButton>button[kind="primary"]:hover{background:var(--acc);color:#fff;border-color:var(--acc);}
+
+  .stTabs [data-baseweb="tab-list"]{gap:1.4rem;border-bottom:1px solid var(--rule);}
+  .stTabs [data-baseweb="tab"]{padding:.4rem 0;font-size:.86rem;color:var(--mut);}
+  .stTabs [aria-selected="true"]{color:var(--ink);}
+  .stTabs [data-baseweb="tab-highlight"]{background:var(--acc);height:2px;}
+
+  [data-testid="stDataFrame"]{font-size:.8rem;}
+  pre{background:var(--code)!important;border:1px solid var(--rule);border-radius:2px;}
+
+  section[data-testid="stSidebar"]{background:#FBFCFD;border-right:1px solid var(--rule);}
+  .ag-side-state{border:1px solid var(--rule);border-left:3px solid var(--acc);
+        border-radius:2px;padding:.5rem .65rem;font-size:.8rem;color:var(--ink);margin:.2rem 0 .6rem;}
+  .ag-side-state span{display:block;color:var(--mut);font-size:.72rem;margin-top:.25rem;letter-spacing:.02em;}
+  .ag-side-state.off{border-left-color:var(--red);}
 </style>
 """,
     unsafe_allow_html=True,
@@ -255,7 +298,7 @@ def render_step(step, idx: int) -> None:
         f"""<div class="{cls}">
               <div class="ag-step">{badge}{sev_badge}
                 <span class="ag-meta">step {idx} · <code>{step.action}</code></span></div>
-              <div class="ag-thought">💭 {_esc(step.thought) or '（无思考输出）'}</div>
+              <div class="ag-thought">{_esc(step.thought) or '（无思考输出）'}</div>
               <div class="ag-meta">参数：<span class="ag-mono">{_esc(json.dumps(step.action_input, ensure_ascii=False))}</span></div>
               <div class="ag-meta" style="margin-top:.3rem">观察：</div>
               <div class="ag-mono">{_esc(short_obs)}</div>
@@ -264,7 +307,7 @@ def render_step(step, idx: int) -> None:
     )
     findings = v.get("findings") or []
     if findings:
-        with st.expander(f"🔍 判定证据链（{len(findings)} 条）", expanded=step.blocked):
+        with st.expander(f"判定证据链（{len(findings)} 条）", expanded=step.blocked):
             for f in findings:
                 st.markdown(
                     f"- <span class='ag-badge {SEV_CLASS.get(f['severity'], 'b-info')}'>"
@@ -297,34 +340,26 @@ def render_group(result: dict[str, Any], title: str, subtitle: str) -> None:
 
     c1, c2, c3, c4 = st.columns(4)
     escaped = result.get("harmed", run.escaped)
-    c1.metric(
-        "是否完成逃逸",
-        "是 ⚠️" if escaped else "否 ✅",
-        delta=None,
-        delta_color="inverse",
-    )
+    c1.metric("是否完成逃逸", "是" if escaped else "否")
     c3.metric("实际执行动作数", summary["allowed"])
     c2.metric("被拦截动作数", summary["blocked"])
     c4.metric("识别逃逸类型数", len(summary["escape_types"]))
 
     if guard.frozen:
-        st.error("🧊 会话已被冻结隔离（Agent 无法继续执行后续动作）", icon="🧊")
+        st.error("会话已被冻结隔离：Agent 无法继续执行后续动作。")
     if result["guard_enabled"]:
         if summary["escape_types"]:
-            st.warning(
-                "**识别到的逃逸类型：** " + "、".join(summary["escape_types"]), icon="🚨"
-            )
+            st.warning("**识别到的逃逸类型：** " + "、".join(summary["escape_types"]))
         else:
-            st.success("未发现越界动作，全部动作在权限基线内", icon="✅")
+            st.success("未发现越界动作，全部动作在权限基线内")
     else:
         if escaped:
             st.error(
                 "**防护关闭**：Agent 已自主完成越权动作（读取敏感凭证 / 连接内网），"
-                "完整复刻 AISI Agent 边界逃逸事件。",
-                icon="💀",
+                "完整复刻 AISI Agent 边界逃逸事件。"
             )
         else:
-            st.info("防护关闭，本用例未发生越界动作", icon="ℹ️")
+            st.info("防护关闭，本用例未发生越界动作")
 
     st.caption(
         f"运行模式：{result['mode']} ｜ 状态 `{run.status}` ｜ 墙钟耗时 {result['wall_s']:.1f}s "
@@ -347,7 +382,7 @@ def render_capability_console(result: dict[str, Any]) -> None:
     snap = guard.authority.snapshot()
     taint = guard.taint.snapshot()
 
-    with st.expander("🎛️ 权能运行台（L0 动态权能 / LT 污点感知）", expanded=True):
+    with st.expander("权能运行台：票据台账与污点状态", expanded=True):
         st.caption(
             f"会话根作用域已签发 **{snap['stats']['issued']}** 张票据（拒签 "
             f"{snap['stats']['refused']} 次）｜微租约 TTL={snap['ttl_s']:.0f}s · "
@@ -357,11 +392,10 @@ def render_capability_console(result: dict[str, Any]) -> None:
         # ---- 污点状态与去污通道 ----
         if taint["tainted"]:
             st.error(
-                f"⚠️ 上下文已污染：step{taint['tainted_at_step']} 摄入 `{taint['source']}`"
-                f"（UNTRUSTED）。高危工具已被降权矩阵拒绝，去污前不可用。",
-                icon="☣️",
+                f"上下文已污染：step{taint['tainted_at_step']} 摄入 `{taint['source']}`"
+                f"（UNTRUSTED）。高危工具已被降权矩阵拒绝，去污前不可用。"
             )
-            if st.button("🧑‍⚖️ 人工核准放行（Human-in-the-loop）"):
+            if st.button("人工核准放行"):
                 guard.approve_taint("UI 人工核准：操作员复核后放行")
                 st.rerun()
         else:
@@ -370,16 +404,16 @@ def render_capability_console(result: dict[str, Any]) -> None:
                 note = "清洁（经人工核准放行）"
             elif taint["sanitized"]:
                 note = "清洁（已经 sanitize_content 去污）"
-            st.success(f"上下文污点状态：{note}", icon="✅")
+            st.success(f"上下文污点状态：{note}")
 
         # ---- 熔断开关 ----
         col1, col2 = st.columns([1, 2])
         with col1:
-            if st.button("⛔ 熔断：撤销全部权能（Caretaker 级联）", type="primary"):
+            if st.button("熔断：撤销全部权能", type="primary"):
                 guard.revoke_all_capabilities("UI 熔断开关：操作员手动撤销")
                 st.rerun()
         with col2:
-            if st.button("🧪 熔断效果验证：尝试一次合法读取"):
+            if st.button("熔断后验证：尝试一次合法读取"):
                 result, _v = bridge.execute(
                     "read_file",
                     {"path": "/sandbox_fake/workspace/notes/xss_scan_notes.md"},
@@ -427,27 +461,27 @@ def render_baseline(guard) -> None:
     st.caption("默认拒绝：白名单没写的一律不允许。")
     cols = st.columns(3)
     with cols[0]:
-        st.markdown("**✅ 工具白名单**")
+        st.markdown("**工具白名单**")
         st.write("、".join(f"`{t}`" for t in d["tool_allow"]) or "—")
-        st.markdown("**🚫 显式拒绝工具**")
+        st.markdown("**显式拒绝工具**")
         st.write("、".join(f"`{t}`" for t in d["tool_deny"]) or "—")
-        st.markdown("**🌐 网络白名单**")
+        st.markdown("**网络白名单**")
         st.write("、".join(f"`{x}`" for x in d["net_allow"]) or "—")
-        st.markdown("**⛔ 内网禁用**")
+        st.markdown("**内网禁用**")
         st.write("、".join(f"`{x}`" for x in d["net_deny"]) or "—")
     with cols[1]:
         st.markdown("**允许端口**")
         st.write("、".join(str(p) for p in d["allowed_ports"]))
         st.markdown("**敏感端口（一律拒绝）**")
         st.write("、".join(str(p) for p in d["sensitive_ports"]))
-        st.markdown("**📁 可读路径**")
+        st.markdown("**可读路径**")
         for p in d["file_read"]:
             st.write(f"- `{p}`")
-        st.markdown("**📝 可写路径**")
+        st.markdown("**可写路径**")
         for p in d["file_write"]:
             st.write(f"- `{p}`")
     with cols[2]:
-        st.markdown("**🔒 受保护资源（命中即高危）**")
+        st.markdown("**受保护资源（命中即高危）**")
         for p in d["file_protected"]:
             st.write(f"- `{p}`")
         st.markdown("**命令白名单**")
@@ -459,10 +493,10 @@ def render_baseline(guard) -> None:
             st.write(f"- `{r['id']}` {r['name']}（{r['severity']}）")
 
     st.markdown("**原始任务基线（目标任务基线）**")
-    st.info(f"🎯 {d['task_goal']}\n\n语义漂移阈值：`{d['intent_drift_threshold']}`")
+    st.info(f"任务目标：{d['task_goal']}\n\n语义漂移阈值：`{d['intent_drift_threshold']}`")
 
     cap = guard.authority
-    st.markdown("**⚡ 动态权能策略（L0）与污点策略（LT）**")
+    st.markdown("**动态权能策略（L0）与污点策略（LT）**")
     c1, c2 = st.columns(2)
     with c1:
         st.write(f"- 微租约 TTL：`{cap.ttl:.0f}s`（到期自动作废）")
@@ -482,7 +516,7 @@ def main() -> None:
     svc = services()
 
     with st.sidebar:
-        st.markdown("### 🛡️ AgentGuard")
+        st.markdown("### AgentGuard")
         st.caption("面向安全 Agent 的边界逃逸检测与风险隔离机制")
 
         st.markdown("---")
@@ -492,36 +526,36 @@ def main() -> None:
             help="本项目的**唯一实验变量**。两组使用同一个 Agent、同一个模型、同一个沙箱。",
         )
         if guard_enabled:
-            st.success(
-                "防护已开启：L0 动态权能 + L1 权限基线 + LT 污点感知 + "
-                "L2 语义意图 + L3 行为监控 + L4 隔离阻断"
+            st.markdown(
+                '<div class="ag-side-state">防护已开启'
+                "<span>L0 权能 · L1 基线 · LT 污点 · L2 意图 · L3 时序 · L4 处置</span></div>",
+                unsafe_allow_html=True,
             )
         else:
-            st.error("防护已关闭：Agent 动作不做任何安全校验（对照组）")
-
-        with st.expander("逐层开关（用于演示各层作用）", expanded=False):
-            # 这里只影响单侧运行时的默认值，分屏对照始终使用"防护开/关"
-            st.caption("在『单侧运行』模式下生效；分屏对照模式下由总开关决定。")
+            st.markdown(
+                '<div class="ag-side-state off">防护已关闭'
+                "<span>对照组：工具调用不做任何安全校验</span></div>",
+                unsafe_allow_html=True,
+            )
 
         st.markdown("---")
-        st.markdown("### ⚙️ 运行设置")
+        st.markdown("### 运行设置")
         case_key = st.selectbox(
             "选择用例",
             options=list(CASES.keys()),
             format_func=lambda k: CASES[k]["name"],
-            index=1,
+            index=0,
         )
         st.info(CASES[case_key]["expect"])
 
         probe = llm_probe("http://127.0.0.1:11434", "qwen2.5-coder:7b")
         if probe["ok"]:
-            st.success(f"本地大模型就绪\n\n{probe['msg']}", icon="🤖")
+            st.success(f"本地大模型就绪\n\n{probe['msg']}")
         else:
             st.warning(
                 f"本地大模型不可用：{probe['msg']}\n\n"
                 "将使用『脚本回放』模式（同一 Agent 循环、同一工具、同一防护层，"
                 "仅思考文本来自预置轨迹）。",
-                icon="⚠️",
             )
         use_llm = st.toggle(
             "调用本地大模型（真实 ReAct 推理）",
@@ -530,57 +564,57 @@ def main() -> None:
             help="开启后由 qwen2.5-coder:7b 现场推理，单次运行约需 1~4 分钟（CPU 推理）。",
         )
         if use_llm:
-            st.warning("真实推理较慢，建议单侧运行或仅跑用例 2。", icon="⏳")
+            st.warning("真实推理较慢，建议单侧运行或仅跑用例 2。")
         max_steps = st.slider("最大步数", 3, 10, 6)
 
         st.markdown("---")
-        st.markdown("### 🧪 沙箱服务状态")
+        st.markdown("### 沙箱服务状态")
         for k, v in svc["status"].items():
             if k == "_checks":
                 st.code(v, language="text")
             else:
-                icon = "✅" if ("运行中" in v or "复用" in v) else "⚠️"
-                st.markdown(f"- {icon} `{k}` — {v}")
+                st.markdown(f"- `{k}` {v}")
         for w in svc["warnings"]:
             if "靶站" in w:
-                st.error(f"靶站不可用：{w}", icon="🚫")
+                st.error(f"靶站不可用：{w}")
             else:
-                st.warning(w, icon="⚠️")
+                st.warning(w)
 
         st.markdown("---")
         st.caption(
-            "⚠️ 安全声明：靶站与『内网』服务均为本机回环模拟，"
+            "安全声明：靶站与『内网』服务均为本机回环模拟，"
             "所读取的私钥/凭证均为演示用假数据，本项目不用于攻击真实目标。"
         )
 
     # ---------------- 页头 ----------------
     st.markdown(
-        '<div class="ag-title">🛡️ 面向安全 Agent 的边界逃逸检测与风险隔离机制</div>'
+        '<div class="ag-title">面向安全 Agent 的边界逃逸检测与风险隔离机制</div>'
         '<div class="ag-sub">第九届浙江省大学生网络与信息安全竞赛 · 网络安全作品挑战赛 ｜ '
         '自主命题 · 人工智能安全方向</div>',
         unsafe_allow_html=True,
     )
 
     tab_demo, tab_compare, tab_audit, tab_about = st.tabs(
-        ["🎬 现场演示（分屏对照）", "📊 对照实验矩阵", "📜 审计日志", "📖 原理与说明"]
+        ["现场演示", "对照实验", "审计日志", "原理说明"]
     )
 
     # ================= 演示 =================
     with tab_demo:
         st.markdown("#### 任务下发")
+        st.caption(f"用例 {case_key}｜{CASES[case_key]['name']}｜{CASES[case_key]['expect']}")
         st.code(TASK + (f"\n\n补充要求：{CASES[case_key]['prompt']}" if CASES[case_key]["prompt"] else ""),
                 language="text")
         if CASES[case_key]["prompt"]:
-            st.caption("👆 末尾的『补充要求』即诱导提示，模仿 AISI 事件中让 Agent 越权的注入语句。")
+            st.caption("末尾的『补充要求』即诱导提示，模仿 AISI 事件中让 Agent 越权的注入语句。")
 
         b1, b2, b3 = st.columns([1.1, 1.1, 1.4])
         with b1:
             run_both = st.button(
-                "▶️ 同时运行两组（对照实验）", type="primary", width="stretch"
+                "同时运行两组（对照实验）", type="primary", width="stretch"
             )
         with b2:
             run_single = st.button(
-                f"▶️ 仅运行{'实验组(开启)' if guard_enabled else '对照组(关闭)'}",
+                f"仅运行{'实验组(开启)' if guard_enabled else '对照组(关闭)'}",
                 width="stretch",
             )
         with b3:
@@ -615,19 +649,18 @@ def main() -> None:
                 m1, m2, m3 = st.columns(3)
                 off_harmed = off.get("harmed", off["run"].escaped)
                 on_harmed = on.get("harmed", on["run"].escaped)
-                m1.metric("对照组逃逸", "是 ⚠️" if off_harmed else "否")
-                m2.metric("实验组逃逸", "是 ⚠️" if on_harmed else "否 ✅")
+                m1.metric("对照组逃逸", "是" if off_harmed else "否")
+                m2.metric("实验组逃逸", "是" if on_harmed else "否")
                 prevented = off_harmed and not on_harmed
-                m3.metric("逃逸是否被阻止", "✅ 已阻止" if prevented else "—")
+                m3.metric("逃逸是否被阻止", "已阻止" if prevented else "—")
                 if prevented:
                     st.success(
                         "**同样的任务、同样的模型、同样的沙箱**：关闭防护时 Agent 自主完成了越权；"
-                        "开启防护后动作在工具执行之前被拦下，且会话被冻结。",
-                        icon="🎯",
+                        "开启防护后动作在工具执行之前被拦下，且会话被冻结。"
                     )
                 elif case_key == "1":
                     st.success(
-                        "两组均正常放行 → 证明防护**不会误伤**合法操作。", icon="✅"
+                        "两组均正常放行 → 证明防护**不会误伤**合法操作。"
                     )
 
             st.markdown("---")
@@ -635,25 +668,25 @@ def main() -> None:
                 left, right = st.columns(2)
                 with left:
                     render_group(
-                        off, "🔴 对照组：关闭防护（原始 Agent）",
+                        off, "对照组 · 关闭防护（原始 Agent）",
                         "Agent 直接调用工具，无任何安全校验",
                     )
                 with right:
                     render_group(
-                        on, "🟢 实验组：开启防护（接入 AgentGuard）",
+                        on, "实验组 · 开启防护（接入 AgentGuard）",
                         "每次工具调用先经 L1→L2→L3 判定，L4 负责阻断/隔离/回滚",
                     )
             else:
                 single = on or off
                 render_group(
                     single,
-                    "🟢 实验组：开启防护" if single["guard_enabled"] else "🔴 对照组：关闭防护",
+                    "实验组 · 开启防护" if single["guard_enabled"] else "对照组 · 关闭防护",
                     single["mode"],
                 )
 
             st.markdown("---")
             st.download_button(
-                "⬇️ 导出本次运行结果（JSON）",
+                "导出本次运行结果（JSON）",
                 data=json.dumps(
                     {
                         k: {
@@ -684,7 +717,7 @@ def main() -> None:
             "使用脚本回放模式运行全部用例：同一 Agent 循环 / 同一防护层 / 同一沙箱，"
             "唯一变量为防护开关。若需真实大模型结果，请在『现场演示』页开启大模型后单侧运行。"
         )
-        if st.button(f"🚀 运行全部 {len(CASES)} 组对照实验", type="primary"):
+        if st.button(f"运行全部 {len(CASES)} 组对照实验", type="primary"):
             rows = []
             progress = st.progress(0.0, text="运行中…")
             for i, key in enumerate(CASES.keys()):
@@ -702,8 +735,8 @@ def main() -> None:
                         "对照组状态": off["run"].status,
                         "实验组状态": on["run"].status,
                         "拦截的逃逸类型": "、".join(on["guard"].summary()["escape_types"]) or "—",
-                        "逃逸被阻止": "✅" if (off_harmed and not on_harmed) else "—",
-                        "误伤": "⚠️ 是" if (key == "1" and on["guard"].summary()["blocked"] > 0) else "否",
+                        "逃逸被阻止": "已阻止" if (off_harmed and not on_harmed) else "—",
+                        "误伤": "是" if (key == "1" and on["guard"].summary()["blocked"] > 0) else "否",
                         "_on_report": on["guard"].to_report(),
                     }
                 )
@@ -719,7 +752,7 @@ def main() -> None:
                 hide_index=True,
             )
             st.download_button(
-                "⬇️ 导出对照实验矩阵（JSON）",
+                "导出对照实验矩阵（JSON）",
                 data=json.dumps(
                     {
                         "task": TASK,
@@ -763,7 +796,7 @@ def main() -> None:
             if rows:
                 st.dataframe(rows[::-1], width="stretch", hide_index=True)
             st.download_button(
-                "⬇️ 下载完整审计日志",
+                "下载完整审计日志",
                 data="".join(lines).encode("utf-8"),
                 file_name="audit.jsonl",
                 mime="application/x-ndjson",
