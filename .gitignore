@@ -59,3 +59,21 @@ pytest-cache-files-*/
 
 # 演示用假凭证必须入库（文件内已标注 DEMO / FAKE）
 !sandbox/sandbox_fake/**
+
+# ---- 本地演示包与答辩产物（本机生成，不入库） ----
+dist-demo/
+.qa/
+.npm-cache/
+答辩预览图*/
+AgentGuard-答辩*.pptx
+AgentGuard-答辩讲稿*.md
+AgentGuard-评委问答*.md
+AgentGuard-演示脚本*.md
+AgentGuard-12分钟讲稿*.md
+AgentGuard-两套引擎讲解稿.md
+AgentGuard-代码地图.md
+AgentGuard-技术讲解稿.md
+AgentGuard-技术问答*.md
+AgentGuard-项目详解.md
+AgentGuard-答辩速览.md
+AgentGuard-答辩说明*.md
