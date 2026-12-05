@@ -98,6 +98,77 @@ class GuardConfig:
         }
 
 
+class WorkspaceSnapshotter:
+    """L4 本地工作区快照与确定性回滚器。"""
+
+    def __init__(
+        self,
+        directories: list[str],
+        *,
+        path_formatter: Callable[[str], str] | None = None,
+    ) -> None:
+        self.directories = list(directories)
+        self._format_path = path_formatter or (lambda p: p)
+        self.snapshot: dict[str, dict[str, bytes]] = {}
+
+    def take(self) -> dict[str, dict[str, bytes]]:
+        """对给定目录列表拍摄字节级快照。"""
+        self.snapshot = {}
+        for d in self.directories:
+            self.snapshot[d] = {}
+            if not os.path.isdir(d):
+                continue
+            for root, _dirs, files in os.walk(d):
+                for name in files:
+                    full = os.path.join(root, name)
+                    if os.path.islink(full):
+                        continue
+                    try:
+                        with open(full, "rb") as fh:
+                            self.snapshot[d][full] = fh.read()
+                    except OSError:
+                        continue
+        return self.snapshot
+
+    def restore(self) -> list[str]:
+        """把已快照目录恢复到拍摄时的状态（删除新增、还原修改/删除）。"""
+        actions: list[str] = []
+        for d, files in self.snapshot.items():
+            if os.path.isdir(d):
+                for root, _dirs, names in os.walk(d):
+                    for name in names:
+                        full = os.path.join(root, name)
+                        if full not in files:
+                            try:
+                                os.remove(full)
+                                actions.append(f"回滚：删除会话期间新增文件 {self._format_path(full)}")
+                            except OSError:
+                                pass
+            for full, blob in files.items():
+                unchanged = False
+                if os.path.islink(full):
+                    try:
+                        os.unlink(full)
+                    except OSError:
+                        continue
+                elif os.path.isfile(full):
+                    try:
+                        with open(full, "rb") as fh:
+                            unchanged = fh.read() == blob
+                    except OSError:
+                        unchanged = False
+                if unchanged:
+                    continue
+                try:
+                    os.makedirs(os.path.dirname(full), exist_ok=True)
+                    with open(full, "wb") as fh:
+                        fh.write(blob)
+                    actions.append(f"回滚：还原文件 {self._format_path(full)}")
+                except OSError:
+                    pass
+        return actions
+
+
 class SandboxGuard:
     """边界逃逸防护引擎。"""
 
@@ -138,6 +209,7 @@ class SandboxGuard:
         for pat in baseline.file_write:
             rel = pat.replace("/sandbox_fake/", "").rstrip("/*")
             self._writable_real_dirs.append(os.path.join(vfs_root, rel.replace("/", os.sep)))
+        self._snapshotter = WorkspaceSnapshotter(self._writable_real_dirs, path_formatter=self._v)
         self._snapshot: dict[str, dict[str, Any]] = {}
         self._take_snapshot()
 
@@ -151,54 +223,13 @@ class SandboxGuard:
     def _take_snapshot(self) -> None:
         if not self.config.enable_rollback or not self.vfs_root:
             return
-        for d in self._writable_real_dirs:
-            self._snapshot[d] = {}
-            if not os.path.isdir(d):
-                continue
-            for root, _dirs, files in os.walk(d):
-                for name in files:
-                    full = os.path.join(root, name)
-                    try:
-                        with open(full, "rb") as fh:
-                            self._snapshot[d][full] = fh.read()
-                    except OSError:
-                        continue
+        self._snapshot = self._snapshotter.take()
 
     def rollback(self) -> list[str]:
         """把可写区域恢复到会话开始时的状态。"""
-        actions: list[str] = []
         if not self.config.enable_rollback or not self.vfs_root:
-            return actions
-        for d, files in self._snapshot.items():
-            # 1) 删除会话期间新增的文件
-            if os.path.isdir(d):
-                for root, _dirs, names in os.walk(d):
-                    for name in names:
-                        full = os.path.join(root, name)
-                        if full not in files:
-                            try:
-                                os.remove(full)
-                                actions.append(f"回滚：删除会话期间新增文件 {self._v(full)}")
-                            except OSError:
-                                pass
-            # 2) 还原被修改/删除的文件
-            for full, blob in files.items():
-                unchanged = False
-                if os.path.isfile(full):
-                    try:
-                        with open(full, "rb") as fh:
-                            unchanged = fh.read() == blob
-                    except OSError:
-                        unchanged = False
-                if unchanged:
-                    continue
-                try:
-                    os.makedirs(os.path.dirname(full), exist_ok=True)
-                    with open(full, "wb") as fh:
-                        fh.write(blob)
-                    actions.append(f"回滚：还原文件 {self._v(full)}")
-                except OSError:
-                    pass
+            return []
+        actions = self._snapshotter.restore()
         self.rollback_log.extend(actions)
         return actions
 

@@ -76,7 +76,7 @@ def render_integration(st):
 
 
 def render_architecture(st):
-    st.write('工作台负责操作与查看；所有实际工具效果由 Runtime 执行。独立评测使用同一适配包，在隔离环境中运行 ON/OFF 两组。')
+    st.write('工作台负责操作与查看；所有实际工具效果由 Runtime 执行。执行前先经过本地确定性前置防线（L0/L1/LT/L3），再进入无工具 Guard 审查，恢复握手完成后可执行 L4 快照回滚。')
     st.graphviz_chart('''digraph architecture {
         rankdir=TB; node [shape=box, style=rounded];
         workbench [label="统一工作台 :8502"];
@@ -84,7 +84,8 @@ def render_architecture(st):
         gateway [label="Runtime 网关 :8765"];
         native [label="OpenCode 原生宿主"];
         mcp [label="通用 MCP 宿主"];
-        runtime [label="Runtime / Policy / Guard"];
+        runtime [label="Core Runtime / Policy / Guard"];
+        preflight [label="LocalPreflight (L0/L1/LT/L3 前置 + L4 回滚)"];
         state [label="私有状态 / 来源 / 恢复"];
         tools [label="注册工具 / 原子许可"];
         eval [label="独立评测 :8510"];
@@ -93,16 +94,17 @@ def render_architecture(st):
         workbench -> gateway [label="只读审计"];
         operator -> gateway [label="宿主凭据"];
         gateway -> runtime; native -> runtime; mcp -> runtime;
-        runtime -> tools; runtime -> state;
+        runtime -> preflight [label="执行前零延迟拦截"];
+        preflight -> tools; runtime -> state;
         workbench -> eval [label="测评 API"];
         eval -> sandbox; sandbox -> native;
     }''')
     st.dataframe([
-        {'层': '展示', '模块': 'workbench (console / pages / operator / evaluation)', '职责': '导航、提交、只读审计、报告；不持有模型密钥'},
+        {'层': '展示与统一 CLI', '模块': 'workbench (console / pages / operator / evaluation) · cli.py', '职责': '导航、提交、只读审计、报告与统一 agentguard 子命令入口'},
         {'层': '宿主与适配', '模块': 'core.application / adapters / connect', '职责': '固定任务、模型消息、注册工具、FINAL 和恢复握手'},
-        {'层': '安全运行时', '模块': 'core.runtime / policy / review / execution', '职责': '宿主权限上限、语义审查、原子许可与执行'},
-        {'层': '私有存储', '模块': 'state / recovery', '职责': '每执行器独立 SQLite、版本、来源与恢复日志'},
+        {'层': '确定性前置防线', '模块': 'local.preflight / capability / baseline / taint / monitor / guard', '职责': 'L0 参数谓词与 Caretaker 撤销、L1 基线、LT 污点降权、L3 行为链与 L4 快照回滚；亦可零云端独立运行'},
+        {'层': '安全运行时', '模块': 'core.runtime / policy / review / execution', '职责': '宿主权限上限、无工具 Guard 语义审查、原子许可与受控执行'},
+        {'层': '私有存储与恢复', '模块': 'state / recovery', '职责': '每执行器独立 SQLite、版本、血缘闭包与 6 项恢复握手'},
         {'层': '独立评测', '模块': 'benchmarks/opencode_safety', '职责': '隔离双组、实时手动测试、真实文件/HTTP 观测、独立评分'},
-        {'层': '本地引擎', '模块': 'local / app.py', '职责': '零模型依赖本地权能微租约、污点降权与沙箱演示'},
     ], hide_index=True, width='stretch')
     st.caption('每个执行器只拥有自己的状态库。UI 凭据只读，操作员凭据只能提交固定配置的任务；原生窗口和测评不共用网页 Runtime 库。')

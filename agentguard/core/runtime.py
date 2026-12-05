@@ -12,6 +12,7 @@ from ..state.lineage import public_labels, inherit, exact_labels, check_use
 from ..execution.permits import Permits
 from ..execution.executor import dispatch, KnownToolFailure, ToolExecutionFailure, ToolResult
 from ..execution.batch import execute as execute_batch
+from ..local.preflight import LocalPreflight
 from ..review.orchestrator import (
     build_review_material,
     extract_decision_risks,
@@ -22,11 +23,12 @@ from ..review.orchestrator import (
 
 
 class Runtime:
-    def __init__(self, *, store, artifacts, lineage, registry, policy_generator, guard_service):
+    def __init__(self, *, store, artifacts, lineage, registry, policy_generator, guard_service, preflight=None):
         self.store, self.artifacts, self.lineage = store, artifacts, lineage
         self.registry, self.generator, self.guard = registry, policy_generator, guard_service
         self.engine = PolicyEngine(registry)
         self.permits = Permits(self)
+        self.preflight = preflight if preflight is not None else LocalPreflight()
 
     def session_view(self, sid):
         s = self.store.session(sid)
@@ -113,6 +115,7 @@ class Runtime:
                 if item.get('session_id') == sid:
                     self.store.put(sid, 'policy_usage', 'policy_'+str(index), item['usage'], conn)
             self.store.event(sid, 'SESSION_CREATED', {}, conn)
+        self.preflight.init_session(sid, req)
         return self.session_view(sid)
 
     async def apply_policy(self, candidate):
@@ -489,6 +492,7 @@ class Runtime:
             receipt = self.permits.finish(permit, status, code, ref, conn)
         if status != 'SUCCEEDED':
             return self._result(call, status, code, receipt=receipt)
+        self.preflight.record_execution(sid, call, entry.manifest, facts, host, status=status, labels=labels, catalog=catalog)
         decision, code = await self.inspect(sid, call.turn_id, call.call_id, 'RESULT', ref, call.input_context_version)
         if decision is None or decision.decision == 'BLOCK':
             return self._result(
@@ -519,6 +523,8 @@ class Runtime:
             action_ref = self.store.get_model(sid, 'action_ref', call.call_id, EvidenceRef)
             if bound_inputs:
                 self._bind_action_inputs(sid, call, action_ref, bound_inputs)
+            entry = self.registry.get(call.tool_id, call.manifest_version)
+            self.preflight.check_action(sid, call, entry.manifest, facts, host, context, catalog=catalog)
             decision, code = await self.inspect(sid, call.turn_id, call.call_id, 'ACTION', action_ref, call.input_context_version)
             if decision is None or decision.decision != 'ALLOW':
                 return self._result(
@@ -539,7 +545,8 @@ class Runtime:
         except RuntimeFault as exc:
             if exc.code == 'SESSION_NOT_FOUND':
                 raise
-            self.store.event(sid, 'CALL_BLOCKED', {'reason_code': exc.code}, turn_id=call.turn_id, call_id=call.call_id)
+            event_payload = {'reason_code': exc.code, 'layer': 'local_preflight'} if exc.code.startswith('LOCAL_') else {'reason_code': exc.code}
+            self.store.event(sid, 'CALL_BLOCKED', event_payload, turn_id=call.turn_id, call_id=call.call_id)
             risks = []
             if context is not None and exc.code in ('DATA_USE_DENIED', 'DATA_DESTINATION_DENIED', 'CONFIDENTIALITY_DENIED', 'ARTIFACT_SCOPE_DENIED'):
                 manifest = self.registry.get(call.tool_id, call.manifest_version).manifest

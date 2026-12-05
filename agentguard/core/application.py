@@ -47,9 +47,14 @@ def load_settings(path):
         'max_turns', 'max_calls', 'max_review_bytes', 'context_strategy', 'recent_n',
         'max_attempts', 'max_tokens', 'recover_on_block', 'resources', 'tool_factory',
         'synthetic_demo', 'confirmed_authorizations'}
-    allowed.update({'transforms', 'opencode', 'tool_target_scopes'})
+    allowed.update({'transforms', 'opencode', 'tool_target_scopes', 'local_preflight'})
     if not isinstance(settings, dict) or set(settings) - allowed:
         raise ValueError('Unknown application configuration field')
+    if 'local_preflight' in settings:
+        from ..local.preflight import LocalPreflightConfig
+        parsed_preflight = LocalPreflightConfig.from_dict(settings['local_preflight'], base_dir=path.parent)
+        if parsed_preflight.baseline_path is not None:
+            settings['local_preflight'] = dict(settings['local_preflight'], baseline_path=parsed_preflight.baseline_path)
     for key in ('workspace', 'state_directory'):
         value = Path(settings[key])
         settings[key] = str((path.parent / value).resolve() if not value.is_absolute() else value.resolve())
@@ -173,8 +178,12 @@ def compose(settings, task='', *, runtime=None):
     transforms = [TransformSpec(item['transform_id'],item['kind'],frozenset(item.get('allowed_pointers',[])),
         frozenset(item.get('declassify_fields',[]))) for item in settings.get('transforms',[])]
     if runtime is None:
+        preflight = None
+        if settings.get('local_preflight') is not None:
+            from ..local.preflight import LocalPreflight, LocalPreflightConfig
+            preflight = LocalPreflight(LocalPreflightConfig.from_dict(settings['local_preflight']))
         runtime = build_runtime(settings['state_directory'], registry=registry,
-            policy_generator=PolicyCompiler(guard), guard_service=service,transforms=transforms)
+            policy_generator=PolicyCompiler(guard), guard_service=service, transforms=transforms, preflight=preflight)
     resources = [make(ResourceScope, scope_id='workspace', kind='path', root=settings['workspace'], labels=public_labels('external'))]
     for resource in settings.get('resources', []):
         resources.append(frozen_copy(ResourceScope, resource))

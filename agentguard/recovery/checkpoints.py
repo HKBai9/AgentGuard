@@ -79,6 +79,8 @@ def prepare(runtime, req):
         runtime.store.save_session(sid, state, conn)
         runtime.store.event(sid, 'RECOVERY_PREPARED', {'recovery_id': plan.recovery_id,
             'affected_count': len(affected), 'unknown_count': len(unknown)}, conn)
+    if getattr(runtime, 'preflight', None) is not None:
+        runtime.preflight.on_recovery_prepare(sid)
     return plan
 
 
@@ -119,4 +121,8 @@ def complete(runtime, ack):
             runtime.store.event(sid, 'RECOVERY_COMPLETED', {'recovery_id': ack.recovery_id}, conn)
     if incomplete:
         raise RuntimeFault('RECOVERY_ACK_INCOMPLETE')
+    if getattr(runtime, 'preflight', None) is not None:
+        rollback_actions = runtime.preflight.on_recovery_complete(sid)
+        if rollback_actions:
+            runtime.store.event(sid, 'LOCAL_ROLLBACK_APPLIED', {'actions': rollback_actions})
     return runtime.session_view(sid)

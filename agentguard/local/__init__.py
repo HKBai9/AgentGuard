@@ -8,10 +8,11 @@ from .capability import (
     RevocationNode,
     RevocationRegistry,
 )
-from .guard import GuardConfig, SandboxGuard, build_guard
+from .guard import GuardConfig, SandboxGuard, WorkspaceSnapshotter, build_guard
 from .intent import IntentChecker
 from .monitor import RuntimeMonitor
 from .paths import DEFAULT_CONFIG_PATH, DEFAULT_CONFIG_PATH as DEFAULT_CONFIG, PROJECT_ROOT, VFS_ROOT
+from .preflight import LocalPreflight, LocalPreflightConfig
 from .sdk import AgentGuard, GuardedToolError, ToolSpec, guard_function, guard_tool, guard_tools
 from .taint import TaintLevel, TaintTracker
 from .tools import ToolBridge
@@ -28,6 +29,9 @@ __all__ = [
     "load_baseline",
     "GuardConfig",
     "SandboxGuard",
+    "WorkspaceSnapshotter",
+    "LocalPreflight",
+    "LocalPreflightConfig",
     "IntentChecker",
     "RuntimeMonitor",
     "ToolBridge",

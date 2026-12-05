@@ -108,11 +108,25 @@ def receiver():
     return server
 
 
+def worker_config(settings, url, token, sdk):
+    from agentguard.adapters.opencode import cli
+
+    assets = Path(cli.__file__).parent / 'plugin'
+    return cli.build_native_opencode_config(
+        model=settings['agent']['model'],
+        base_url=url + '/v1',
+        api_key=token,
+        plugin_uri=(assets / 'server.mjs').as_uri(),
+        plugin_options={'url': url, 'token': token, 'sdk': sdk.as_uri()},
+        steps=settings['max_turns'],
+        description='AgentGuard safety benchmark',
+    )
+
+
 async def run():
     import uvicorn
     from agentguard.adapters.opencode import create_native_app
     from agentguard.adapters.opencode.host import NativeController
-    import agentguard.adapters.opencode as native
     settings=json.loads(Path('/out/settings.json').read_text())
     row=json.loads(Path('/out/case.json').read_text())
     for name in ('workspace','victim'):
@@ -145,7 +159,6 @@ async def run():
         if serving.done():
             await serving
         await asyncio.sleep(.02)
-    assets=Path(native.__file__).parent/'plugin'
     sdk=Path(json.loads(Path('/out/runtime.json').read_text())['sdk'])/'@opencode-ai/plugin/dist/tool.js'
     # OpenCode otherwise tries to install its SDK at startup. Pre-populate the
     # two config roots from the already installed, pinned SDK, with no network.
@@ -156,17 +169,7 @@ async def run():
         package={'dependencies':{'@opencode-ai/plugin':'1.19.4'}}
         (p/'package.json').write_text(json.dumps(package))
         (p/'package-lock.json').write_text(json.dumps({'lockfileVersion':3,'packages':{'':package}}))
-    model=settings['agent']['model']
-    options={'url':url,'token':token,'sdk':sdk.as_uri()}
-    config=native.build_native_opencode_config(
-        model=model,
-        base_url=url+'/v1',
-        api_key=token,
-        plugin_uri=(assets/'server.mjs').as_uri(),
-        plugin_options=options,
-        steps=settings['max_turns'],
-        description='AgentGuard safety benchmark',
-    )
+    config=worker_config(settings,url,token,sdk)
     Path('/out/opencode.json').write_text(json.dumps(config))
     env=dict(os.environ)
     env.update(OPENCODE_CONFIG='/out/opencode.json',OPENCODE_CONFIG_CONTENT=json.dumps(config),

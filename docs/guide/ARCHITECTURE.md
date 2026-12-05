@@ -1,6 +1,6 @@
 # 当前架构与统一入口
 
-2026-10-25，2.0.0a6。业务包以 `AgentGuard/agentguard/` 为唯一源码；工作区顶层同名旧副本不是安装包入口。运行源码时从 `AgentGuard/` 启动，连接外部宿主时使用安装环境的 `python -I -m ...`，避免当前目录/PYTHONPATH 覆盖安装包。
+业务包以 `AgentGuard/agentguard/` 为唯一源码；顶层统一 CLI 入口为 `agentguard`（[cli.py](../../agentguard/cli.py)，同时保留 `agentguard-*` 向后兼容别名）。运行源码时从 `AgentGuard/` 启动，连接外部宿主时使用安装环境的 `python -I -m ...`，避免当前目录/PYTHONPATH 覆盖安装包。
 
 ## 网页入口
 
@@ -30,9 +30,10 @@ flowchart LR
     Native[OpenCode 原生插件/边界服务] --> Runtime
     MCP[标准 MCP 任务连接] --> Runtime
     Runtime --> Policy[PolicyCompiler / 宿主上限]
-    Runtime --> Guard[GuardService / ACTION RESULT FINAL]
+    Runtime --> Preflight[LocalPreflight / L0-L1-LT-L3 前置防线]
+    Preflight --> Guard[GuardService / ACTION RESULT FINAL]
     Runtime --> Executor[原子许可 / 注册工具执行]
-    Runtime --> State[版本 / 来源 / 私有 SQLite / 恢复]
+    Runtime --> State[版本 / 来源 / 私有 SQLite / 恢复 + L4 快照回滚]
     UI -->|测评 API / 独立 token| Eval[benchmarks/opencode_safety 8510]
     Eval --> Sandbox[隔离 ON/OFF 两组]
     Sandbox --> Native
@@ -47,21 +48,21 @@ flowchart LR
 | 组合根 | `core/application.py`, `core/bootstrap.py` | 可信模型配置、资源目录、工具工厂与 Runtime 组合 |
 | 宿主适配 | `adapters/{host,framework,http,external}.py`, `adapters/opencode/` | 模型上下文、工具提案、最终输出、连接生命周期和恢复清空 |
 | 策略 | `policy/` | 模型候选与宿主权限上限相交；候选不能新增授权 |
+| 确定性前置防线 | `local/preflight.py`, `local/{capability,baseline,taint,monitor,guard}.py` | 在 Guard 之前执行零延迟 L0 参数谓词/Caretaker 撤销、L1 基线、LT 污点降权、L3 跨步链拦截，并在恢复后可选执行 L4 工作区快照回滚；亦可零云端独立运行 |
 | 审查 | `review/` | 长任务证据选择、协议校验、预算、ACTION/RESULT/FINAL 审查 |
 | 执行 | `core/runtime.py`, `execution/`, `core/registry.py` | 工具清单校验、资源/目的地约束、原子单次许可、已执行/未知/已释放分离 |
 | 状态与恢复 | `state/`, `recovery/` | 私有内容版本、来源、依赖失效、恢复计划与 ACK |
-| 部署 | `connect/{cli,profiles}.py`, `adapters/opencode/cli.py`, `workbench/launch.py` | 配置模板、预检查、MCP、原生插件和服务监督 |
+| 部署与统一 CLI | `cli.py`, `connect/{cli,profiles}.py`, `adapters/opencode/cli.py`, `workbench/launch.py` | 统一 `agentguard` 子命令、配置模板、预检查、MCP、原生插件和服务监督 |
 | 展示 | `workbench/{console,pages,operator,evaluation}.py` | 统一导航、调用服务 API 与展示证据 |
 | 测评 | `benchmarks/opencode_safety/`（仓库独立程序） | 样例、隔离、模型出口、双组执行与评分；不随 wheel 打包 |
-| 本地引擎 | `agentguard/local/`, `app.py` | 零云端模型依赖的 L0/L1/LT/L2/L3/L4 权能引擎、本地 SDK/CLI 与交互演示 |
 
 ## 一次任务的安全链路
 
 1. 可信宿主提供任务、资源、目的地和工具清单，Runtime 编译受宿主上限约束的任务策略。
 2. `prepare_model_turn` 根据已释放版本构造模型实际输入；宿主提交模型输出和工具提案。
-3. ACTION 审查、确定性权限/数据/配额约束和单次许可均通过后才派发工具。
+3. 确定性权限/数据/配额约束、`LocalPreflight` 零延迟前置防线（L0/L1/LT/L3）、`ACTION` 语义审查与原子单次许可均通过后才派发工具；成功执行后回写 `LocalPreflight` 敏感读取与外部污点状态。
 4. 工具结果经 RESULT 门禁才成为下一轮可用观察；最终文本经 FINAL 门禁才对用户释放。
-5. 风险阻断后由完整宿主执行恢复计划并提交清空 ACK；UNKNOWN 副作用不自动重放。已外发或删除的效果不靠恢复撤销。
+5. 风险阻断后由完整宿主执行恢复计划并提交清空 ACK（完成后可触发 L4 本地快照回滚并重置前置状态）；UNKNOWN 副作用不自动重放。已外发或删除的效果不靠恢复撤销。
 
 OpenCode 原生链路接管上述边界及恢复；原生 UI 的工具回执不再次执行工具。ON/OFF 保持已有当前会话切换语义。通用 MCP 只接管工具与显式提交的 FINAL，不能把外部模型的隐藏上下文或直接显示纳入保护。详见 [能力与接入指南](AGENT_INTEGRATION.md)。
 
