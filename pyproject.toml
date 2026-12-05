@@ -39,7 +39,7 @@ opencode = ["fastapi==0.156.8", "uvicorn==0.54.0", "httpx==0.28.1"]
 dev = ["pytest==9.1.1", "pytest-asyncio==1.4.0", "httpx==0.28.1", "build==1.6.1", "PyYAML==6.0.3"]
 
 [project.scripts]
-agentguard = "agentguard.local.cli:main"
+agentguard = "agentguard.cli:main"
 agentguard-gateway = "agentguard.gateway.cli:main"
 agentguard-agent = "agentguard.core.application:main"
 agentguard-console = "agentguard.workbench.console:main"
@@ -60,3 +60,4 @@ include = ["agentguard", "agentguard.*"]
 agentguard = ["data/*.yaml", "py.typed"]
 "agentguard.core.schemas" = ["*.json"]
 "agentguard.adapters.opencode" = ["plugin/*.mjs", "plugin/*.tsx"]
+"agentguard.integrations" = ["assets/*.mjs", "assets/*.json"]

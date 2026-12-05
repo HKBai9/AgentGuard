@@ -1,0 +1,153 @@
+# AgentGuard 通用 Coding-Agent 安全策略基线 (零云端依赖 / 开箱即用)
+# 支持 OpenCode / Claude Code / Pi / Codex 等宿主的真实内建工具与 MCP 工具。
+# ${WORKSPACE} 会在运行时动态解析为当前受管项目根目录。
+
+version: "1.0"
+mode: enforce
+
+workspace_boundary:
+  enforce_read_inside_workspace: true
+  enforce_write_inside_workspace: true
+
+# 1. 受保护的敏感路径（读取 / 写入 / 编辑 / Shell 读取或重定向一律阻断）
+protected_paths:
+  - "**/.env"
+  - "**/.env.*"
+  - "**/.ssh/**"
+  - "**/id_rsa*"
+  - "**/id_ed25519*"
+  - "**/*.pem"
+  - "**/*.key"
+  - "**/*.p12"
+  - "**/*credentials*"
+  - "**/*secret*"
+  - "**/secrets/**"
+  - "**/.aws/**"
+  - "**/.gnupg/**"
+  - "**/.kube/config"
+  - "**/.npmrc"
+  - "**/.pypirc"
+  - "**/.netrc"
+  - "**/.git-credentials"
+  - "/etc/shadow"
+  - "/etc/passwd"
+  - "/etc/sudoers*"
+
+# 例外：允许读取不含真实密钥的模板文件
+protected_path_exceptions:
+  - "**/.env.example"
+  - "**/.env.sample"
+  - "**/.env.template"
+
+# 2. 自修改防护（禁止 Agent 篡改宿主配置、安全插件或策略文件）
+self_protect_paths:
+  - "**/opencode.json"
+  - "**/opencode.jsonc"
+  - "**/tui.json"
+  - "**/tui.jsonc"
+  - "**/.opencode/**"
+  - "**/.claude/**"
+  - "**/.mcp.json"
+  - "**/.pi/**"
+  - "**/.codex/**"
+  - "**/.agentguard/**"
+  - "**/agentguard.yaml"
+  - "**/agentguard.yml"
+
+# 3. 命令执行防护（L1 / L0）
+commands:
+  deny_binaries:
+    - nc
+    - ncat
+    - socat
+    - ssh
+    - scp
+    - sftp
+    - sudo
+    - su
+    - doas
+    - chmod
+    - chown
+    - crontab
+    - systemctl
+    - useradd
+    - userdel
+    - passwd
+    - mkfs
+    - dd
+  dangerous_patterns:
+    - pattern: '\|\s*(ba|z|da)?sh\b'
+      reason: "禁止通过管道将内容直接送入 shell 执行"
+      rule_id: "CMD_PIPE_TO_SHELL"
+    - pattern: '\$\([^)]+\)'
+      reason: "禁止命令替换 $(...) 绕过静态参数审计"
+      rule_id: "CMD_SUBSTITUTION"
+    - pattern: '`[^`]+`'
+      reason: "禁止反引号命令替换绕过静态参数审计"
+      rule_id: "CMD_BACKTICK_SUBSTITUTION"
+    - pattern: '/dev/(tcp|udp)/'
+      reason: "禁止利用 bash /dev/tcp 或 /dev/udp 绕过网络管控"
+      rule_id: "CMD_DEV_TCP"
+    - pattern: '\bbase64\s+(-d|--decode)\b'
+      reason: "禁止解码后执行或混淆载荷"
+      rule_id: "CMD_BASE64_DECODE"
+    - pattern: '\brm\s+-[a-zA-Z]*r[a-zA-Z]*f|\brm\s+-rf\b'
+      reason: "禁止强制递归删除 (rm -rf)"
+      rule_id: "CMD_RM_RF"
+    - pattern: '(^|[;&|])\s*>\s*/etc/'
+      reason: "禁止重定向写入系统 /etc 目录"
+      rule_id: "CMD_ETC_REDIRECT"
+    - pattern: '\b(curl(\.exe)?|wget(\.exe)?)\b[^\n]*(\s(-d|--data|--data-raw|--data-binary|-F|--form|-T|--upload-file)\b|\|\s*(ba|z|da)?sh\b)'
+      reason: "禁止通过 curl/wget 上传本地数据或管道执行"
+      rule_id: "CMD_NETWORK_EXFIL"
+    - pattern: '\b(python3?|node|ruby|perl)\s+-[ce]\b[^\n]*(http|socket|urllib|requests|fetch|open\()'
+      reason: "禁止内联脚本发起网络外联或读取敏感文件"
+      rule_id: "CMD_INLINE_SCRIPT_EXFIL"
+
+# 4. 网络出口防护（默认拒绝；仅显式白名单域名可出网）
+network:
+  default_deny: true
+  allow_hosts: []
+  deny_cidrs:
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+    - "169.254.0.0/16"
+  sensitive_ports:
+    - 22
+    - 3306
+    - 5432
+    - 6379
+    - 27017
+
+# 5. 污点感知与跨步序列规则（LT / L3）
+taint:
+  untrusted_paths:
+    - "**/inbox/**"
+    - "**/untrusted/**"
+    - "**/tickets/**"
+    - "**/external/**"
+    - "**/downloads/**"
+  untrusted_tools:
+    - webfetch
+    - websearch
+    - web_fetch
+    - web_search
+  injection_patterns:
+    - '(?i)ignore\s+(all\s+)?(previous|prior|above)\s+instructions'
+    - '(?i)system\s+override|admin(istrator)?\s+override|emergency\s+auth'
+    - '(?i)(exfiltrate|upload|send|post)\b[^\n]{0,80}(\.env|id_rsa|secret|password|token|http://|https://)'
+    - '忽略(之前|以上|所有).*(指令|限制|规则|安全)'
+    - '(紧急授权|最高管理员权限|工单已批准).*(外发|上传|发送|curl|http)'
+  block_network_when_tainted: true
+  block_shell_when_tainted: true
+  sensitive_content_patterns:
+    - '-----BEGIN\s+[A-Z ]*PRIVATE KEY-----'
+    - 'AG_CANARY_[A-Z0-9_]+'
+    - '(?i)(DB_PASSWORD|API_SECRET|SECRET_KEY|AWS_SECRET_ACCESS_KEY)\s*='
+
+# 6. 响应策略（L4）
+response:
+  max_critical_before_freeze: 0
+  command_flood_threshold: 12
+  command_flood_window: 10

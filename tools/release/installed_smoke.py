@@ -17,6 +17,10 @@ from agentguard.review.reviewers import Reviewer
 from agentguard.review.service import GuardService
 from agentguard.local.baseline import load_baseline
 from agentguard.local.paths import DEFAULT_CONFIG_PATH
+from agentguard.local.preflight import LocalPreflight
+from agentguard.hooks.engine import HookGuardEngine, default_baseline_path
+from agentguard.integrations.installer import canonical_host
+import agentguard.cli as unified_cli
 
 
 class OfflinePolicy:
@@ -58,6 +62,12 @@ async def main():
     with tempfile.TemporaryDirectory() as directory:
         runtime=build_runtime(directory,policy_generator=OfflinePolicy(),guard_service=OfflineGuard(),registry=registry)
         assert isinstance(runtime,RuntimePort)
+        assert isinstance(runtime.preflight,LocalPreflight)
+        assert callable(unified_cli.main)
+        assert default_baseline_path().is_file()
+        assert canonical_host("claude") == "claude-code"
+        hook_engine = HookGuardEngine(directory, state_dir=Path(directory)/"hook-state")
+        assert hook_engine.policy_path
         s=await runtime.create_session(request)
         p=await runtime.prepare_model_turn(make(PrepareTurnRequest,session_id=s.session_id,messages=[],model_destination_id='model'))
         out=await runtime.record_model_output(make(ModelOutputRequest,session_id=s.session_id,model_call_id=p.model_call_id,context_version=p.context_version,
