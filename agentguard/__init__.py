@@ -118,4 +118,4 @@ __all__ = [
     "build_guard",
 ]
 
-__version__ = "2.0.0a7"
+__version__ = "2.0.0a12"

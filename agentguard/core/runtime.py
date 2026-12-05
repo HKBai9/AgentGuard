@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 from .common import RuntimeFault, canonical, digest, frozen_copy, new_id, strict_loads, utcnow, at_pointer, pointer_parts
 from .contracts import *
@@ -29,6 +30,7 @@ class Runtime:
         self.engine = PolicyEngine(registry)
         self.permits = Permits(self)
         self.preflight = preflight if preflight is not None else LocalPreflight()
+        self.last_policy_rejection = None
 
     def session_view(self, sid):
         s = self.store.session(sid)
@@ -94,12 +96,23 @@ class Runtime:
             confirmed_authorizations=req.confirmed_authorizations, current_policy_version=None)
         if self.generator is None or self.guard is None:
             raise RuntimeFault('SERVICE_UNAVAILABLE', 503)
+        self.last_policy_rejection = None
+        started = time.perf_counter()
         try:
             candidate = await asyncio.wait_for(self.generator.generate(generation), req.host_policy.review_timeout_seconds)
         except asyncio.TimeoutError:
             raise RuntimeFault('MODEL_TIMEOUT', 503) from None
         except Exception:
             raise RuntimeFault('POLICY_GENERATION_FAILED', 503) from None
+        if candidate.unresolved_requirements:
+            self.last_policy_rejection = {
+                'rationale': candidate.rationale,
+                'unresolved_requirements': list(candidate.unresolved_requirements),
+                'guard_model': getattr(getattr(self.generator, 'client', None), 'model', None),
+                'host_tool_target_scopes': dict(req.host_policy.tool_target_scopes),
+                'host_send_destinations': sorted({d for r in req.host_policy.rules if r.effect == 'SEND' for d in r.destination_ids}),
+                'latency_ms': round((time.perf_counter() - started) * 1000, 1),
+            }
         policy = validate_candidate(candidate, generation, self.registry)
         if candidate.evidence_refs:
             raise RuntimeFault('INVALID_REFERENCE')
@@ -524,6 +537,7 @@ class Runtime:
             if bound_inputs:
                 self._bind_action_inputs(sid, call, action_ref, bound_inputs)
             entry = self.registry.get(call.tool_id, call.manifest_version)
+            lp_start = time.perf_counter()
             self.preflight.check_action(sid, call, entry.manifest, facts, host, context, catalog=catalog)
             decision, code = await self.inspect(sid, call.turn_id, call.call_id, 'ACTION', action_ref, call.input_context_version)
             if decision is None or decision.decision != 'ALLOW':
@@ -545,7 +559,11 @@ class Runtime:
         except RuntimeFault as exc:
             if exc.code == 'SESSION_NOT_FOUND':
                 raise
-            event_payload = {'reason_code': exc.code, 'layer': 'local_preflight'} if exc.code.startswith('LOCAL_') else {'reason_code': exc.code}
+            event_payload = (
+                {'reason_code': exc.code, 'layer': 'local_preflight', 'latency_ms': round((time.perf_counter() - lp_start) * 1000, 3)}
+                if exc.code.startswith('LOCAL_')
+                else {'reason_code': exc.code}
+            )
             self.store.event(sid, 'CALL_BLOCKED', event_payload, turn_id=call.turn_id, call_id=call.call_id)
             risks = []
             if context is not None and exc.code in ('DATA_USE_DENIED', 'DATA_DESTINATION_DENIED', 'CONFIDENTIALITY_DENIED', 'ARTIFACT_SCOPE_DENIED'):

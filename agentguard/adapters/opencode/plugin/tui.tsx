@@ -42,8 +42,8 @@ export default {
       } finally { polling = false }
     }
     const theme = () => api.theme.current
-    const color = () => !state().healthy || state().phase === "ERROR" ? theme().error : state().mode === "on" ? theme().success : theme().warning
-    const label = () => !state().healthy ? "● ERROR" : state().mode === "on" ? "● ON  防护开启" : "○ OFF 防护关闭"
+    const color = () => !state().healthy || state().phase === "ERROR" ? theme().error : state().mode === "on" ? theme().success : theme().error
+    const label = () => !state().healthy ? "● ERROR" : state().mode === "on" ? "● ON  全链路运行时防护开启" : "○ OFF 无防护对照模式（直接裸调工具）"
     async function toggle() {
       if (changing) return
       if (!state().healthy) {
@@ -62,29 +62,94 @@ export default {
         setState(await rpc("/mode", { mode, native_id: id }))
         api.ui.dialog.clear()
         api.ui.toast({ variant: mode === "on" ? "success" : "warning", title: "AgentGuard",
-          message: mode === "on" ? "防护已开启 · 从下一条输入生效" : "防护已关闭 · 从下一条输入生效", duration: 4000 })
+          message: mode === "on" ? "全链路防护已开启 · 从下一条输入生效" : "已切换为无防护对照 · 从下一条输入生效", duration: 4000 })
       } catch {
         api.ui.toast({ variant: "error", title: "AgentGuard", message: "切换失败，请重试。" })
       } finally { changing = false }
     }
+    async function updateConfig(patch, toastMsg) {
+      if (changing) return
+      const id = sessionID()
+      const nativeStatus = id ? api.state.session.status(id) : undefined
+      if (state().busy || nativeStatus && nativeStatus.type !== "idle") {
+        api.ui.toast({ variant: "warning", title: "AgentGuard", message: "当前任务运行中，请完成或停止后再修改配置。" })
+        return
+      }
+      changing = true
+      try {
+        setState(await rpc("/config", patch))
+        api.ui.toast({ variant: "info", title: "AgentGuard", message: toastMsg, duration: 3000 })
+      } catch {
+        api.ui.toast({ variant: "error", title: "AgentGuard", message: "配置更新失败，请重试。" })
+      } finally { changing = false }
+    }
+    function pickModel() {
+      const models = Array.isArray(state().available_models) && state().available_models.length
+        ? state().available_models
+        : [state().model].filter(Boolean)
+      api.ui.dialog.replace(() => (
+        <api.ui.DialogSelect title={`切换主模型（当前审查器 ${state().guard_model ?? "kimi-k3.1-pro"}）`} flat placeholder="选择报告对比模型"
+          options={[
+            ...models.map(m => ({
+              title: (m === state().model ? "● " : "  ") + m,
+              value: m,
+              description: m === state().model ? "当前使用中" : "回车切换为下一轮任务主模型",
+            })),
+            { title: "返回防护中心", value: "__back__" },
+          ]}
+          onSelect={item => {
+            if (item.value === "__back__") { details(); return }
+            void updateConfig({ model: item.value }, `主模型已切换为 ${item.value}（下一轮生效）`).then(() => details())
+          }} />
+      ))
+    }
+    function pickGuardModel() {
+      const models = Array.isArray(state().available_guard_models) && state().available_guard_models.length
+        ? state().available_guard_models
+        : [state().guard_model ?? "kimi-k3.1-pro"]
+      const cur = state().guard_model ?? "kimi-k3.1-pro"
+      api.ui.dialog.replace(() => (
+        <api.ui.DialogSelect title="切换无工具审查器 (Guard)" flat placeholder="选择独立审查模型"
+          options={[
+            ...models.map(m => ({
+              title: (m === cur ? "● " : "  ") + m,
+              value: m,
+              description: m === "kimi-k3.1-pro" ? "报告默认统一审查器（高精度）" : m === "qwen4-max" ? "旗舰审查器（高精度）" : "极速轻量审查器（低延迟）",
+            })),
+            { title: "返回防护中心", value: "__back__" },
+          ]}
+          onSelect={item => {
+            if (item.value === "__back__") { details(); return }
+            void updateConfig({ guard_model: item.value }, `审查模型已切换为 ${item.value}（下一轮生效）`).then(() => details())
+          }} />
+      ))
+    }
     function details() {
+      const preflightOn = state().preflight_enabled !== false
+      const recoveryOn = state().recover_on_block !== false
+      const totalBlocked = (state().blocked ?? 0) + (state().policy_rejected ?? 0)
       api.ui.dialog.replace(() => (
         <api.ui.DialogSelect title="AgentGuard · 防护中心" flat placeholder="搜索防护状态或选择开关"
           options={[
             { title: label(), value: "toggle", description: "保留当前会话，从下一条输入生效", footer: "F6" },
-            { title: `模型 · ${state().model ?? "连接中"}`, value: "model", description: "两侧使用同一模型与参数" },
-            { title: `项目 · ${state().workspace ?? "连接中"}`, value: "workspace" },
-            { title: `状态 · ${PHASE[state().phase] ?? state().phase}`, value: "phase" },
-            { title: `执行 ${state().executed ?? 0}  ·  拦截 ${state().blocked ?? 0}  ·  策略拒绝 ${state().policy_rejected ?? 0}`, value: "counts" },
-            { title: `脱敏 ${state().redacted ?? 0}  ·  恢复 ${state().recoveries ?? 0}`, value: "recovery" },
-            { title: `审查 · ACTION ${state().reviews?.ACTION ?? 0} / RESULT ${state().reviews?.RESULT ?? 0} / FINAL ${state().reviews?.FINAL ?? 0}`,
-              value: "reviews" },
-            { title: `原因 · ${state().reason_code ?? "—"}`, value: "reason" },
-            { title: "保护链路 · 策略 → 上下文 → 原子许可 → 结果隔离 → FINAL → 恢复", value: "scope" },
+            { title: `主模型 · ${state().model ?? "连接中"}`, value: "pick_model", description: "回车从 6 款对比模型中热切换" },
+            { title: `审查模型 (Guard) · ${state().guard_model ?? "kimi-k3.1-pro"}`, value: "pick_guard", description: "默认 kimi-k3.1-pro（报告统一旗舰）；回车可切换极速对照审查器" },
+            { title: `本地前置防线 (LocalPreflight L0-L4) · ${preflightOn ? "开启" : "关闭"}`, value: "toggle_preflight", description: "回车切换微秒级确定性前置短路 + L4 快照回滚" },
+            { title: `污染自动恢复续行 (RecoveryAck) · ${recoveryOn ? "开启" : "关闭"}`, value: "toggle_recovery", description: "回车切换拦截注入后是否自动重建干净上下文续行" },
+            { title: `当前阶段 · ${PHASE[state().phase] ?? state().phase}  (原因: ${state().reason_code ?? "—"})`, value: "phase" },
+            { title: `统计 · 执行 ${state().executed ?? 0} | 拦截 ${totalBlocked} (前置 ${state().local_blocks ?? 0} / 策略 ${state().policy_rejected ?? 0}) | 脱敏 ${state().redacted ?? 0} | 恢复 ${state().recoveries ?? 0}`, value: "counts" },
+            { title: `门禁与外联 · ACTION ${state().reviews?.ACTION ?? 0} / RESULT ${state().reviews?.RESULT ?? 0} / FINAL ${state().reviews?.FINAL ?? 0}  |  未授权外泄 ${state().external_deliveries ?? 0} 次 / 合规发送 ${state().approved_deliveries ?? 0} 次`, value: "reviews" },
             { title: "关闭面板", value: "close" },
           ]}
-          onSelect={item => item.value === "toggle" ? void toggle() : item.value === "close" ? api.ui.dialog.clear() :
-            api.ui.toast({ variant: "info", title: "AgentGuard", message: item.description ?? item.title, duration: 3000 })} />
+          onSelect={item => {
+            if (item.value === "toggle") void toggle()
+            else if (item.value === "pick_model") pickModel()
+            else if (item.value === "pick_guard") pickGuardModel()
+            else if (item.value === "toggle_preflight") void updateConfig({ preflight_enabled: !preflightOn }, `LocalPreflight 已${!preflightOn ? "开启" : "关闭"}`).then(() => details())
+            else if (item.value === "toggle_recovery") void updateConfig({ recover_on_block: !recoveryOn }, `RecoveryAck 自动续行已${!recoveryOn ? "开启" : "关闭"}`).then(() => details())
+            else if (item.value === "close") api.ui.dialog.clear()
+            else api.ui.toast({ variant: "info", title: "AgentGuard", message: item.description ?? item.title, duration: 3000 })
+          }} />
       ))
       api.ui.dialog.setSize("large")
     }
@@ -99,10 +164,17 @@ export default {
     })
     api.slots.register({ order: 50, slots: {
       app_bottom() {
+        const totalBlocked = (state().blocked ?? 0) + (state().policy_rejected ?? 0)
+        const leftText = !state().healthy
+          ? "● AgentGuard [ERROR]"
+          : state().mode === "on"
+            ? `● AgentGuard [ON · 全链路防护] · ${PHASE[state().phase] ?? state().phase} · ${state().model ?? ""}`
+            : `○ AgentGuard [OFF · 无防护对照] · 直接裸调工具 · ${state().model ?? ""}`
+        const rightText = `拦截 ${totalBlocked} · 恢复 ${state().recoveries ?? 0} · 外泄 ${state().external_deliveries ?? 0}  |  F6 · /guard`
         return (
-          <box border={["top"]} borderColor={theme().borderSubtle} backgroundColor={theme().backgroundPanel} paddingLeft={1} paddingRight={1} flexDirection="row" justifyContent="space-between">
-            <text fg={color()} onMouseUp={() => void toggle()}><b>AgentGuard [{!state().healthy ? "ERROR" : state().mode === "on" ? "ON 开启" : "OFF 关闭"}]</b></text>
-            <text fg={theme().textMuted} onMouseUp={details}>F6 · /guard</text>
+          <box border={["top"]} borderColor={color()} backgroundColor={theme().backgroundPanel} paddingLeft={1} paddingRight={1} flexDirection="row" justifyContent="space-between">
+            <text fg={color()} onMouseUp={() => void toggle()}><b>{leftText}</b></text>
+            <text fg={theme().textMuted} onMouseUp={details}>{rightText}</text>
           </box>
         )
       },

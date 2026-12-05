@@ -19,8 +19,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build zero-dependency portable dual OpenCode kits")
     parser.add_argument("--targets", nargs="+", choices=tuple(PORTABLE_TARGETS), default=list(PORTABLE_TARGETS))
     parser.add_argument("--outdir", default=str(ROOT / "dist"))
+    parser.add_argument("--seed-bailian-env", help="Optional local env file with DASHSCOPE_API_KEY to pre-seed Bailian models")
     args = parser.parse_args(argv)
-    results = [build_portable_bundle(ROOT, t, output_dir=args.outdir) for t in args.targets]
+    results = [
+        build_portable_bundle(ROOT, t, output_dir=args.outdir, seed_bailian_env=args.seed_bailian_env)
+        for t in args.targets
+    ]
     print(json.dumps({"results": results}, ensure_ascii=False, indent=2))
     return 0
 

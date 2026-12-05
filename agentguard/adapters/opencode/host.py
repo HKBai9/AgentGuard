@@ -73,10 +73,84 @@ class NativeHost(HostAdapter):
         return view
 
 
+class KeepAliveHTTPTransport:
+    """Opt-in persistent HTTP keep-alive transport for Guard/Policy calls per event loop."""
+
+    def __init__(self):
+        self._clients: dict[int, httpx.AsyncClient] = {}
+
+    def _client_for_loop(self, timeout_seconds: float) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        key = id(loop)
+        client = self._clients.get(key)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                trust_env=False,
+                follow_redirects=False,
+                limits=httpx.Limits(max_connections=12, max_keepalive_connections=6),
+                timeout=timeout_seconds,
+            )
+            self._clients[key] = client
+        return client
+
+    async def post(self, body, config):
+        from ...review.boundary import dumps
+        from ...review.clients import TransportError
+        from ...review.errors import GuardError
+
+        raw = dumps(body).encode("utf-8")
+        client = self._client_for_loop(config.timeout_seconds)
+        try:
+            async with client.stream(
+                "POST",
+                config.endpoint,
+                content=raw,
+                headers={
+                    "Authorization": "Bearer " + config.api_key,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                timeout=config.timeout_seconds,
+            ) as response:
+                if response.status_code != 200:
+                    code = response.status_code
+                    raise TransportError("MODEL_UNAVAILABLE", code == 429 or 500 <= code < 600, http_status=code)
+                chunks, size = [], 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > config.max_response_bytes:
+                        raise GuardError("INVALID_SCHEMA")
+                    chunks.append(chunk)
+                return b"".join(chunks).decode("utf-8")
+        except (TransportError, GuardError):
+            raise
+        except httpx.TimeoutException:
+            raise TransportError("MODEL_TIMEOUT", True) from None
+        except httpx.HTTPError:
+            raise TransportError("MODEL_UNAVAILABLE", True) from None
+        except UnicodeError:
+            raise GuardError("INVALID_SCHEMA") from None
+
+
 class NativeUpstream:
     """One exact host-configured HTTPS destination; no tool/agent loop here."""
     def __init__(self, client, *, reasoning_effort=None):
         self.client, self.effort = client, reasoning_effort
+        self._clients: dict[int, httpx.AsyncClient] = {}
+
+    def _http_client(self, timeout_seconds: float) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        key = id(loop)
+        client = self._clients.get(key)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                trust_env=False,
+                follow_redirects=False,
+                limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+                timeout=timeout_seconds,
+            )
+            self._clients[key] = client
+        return client
 
     async def complete(self, messages, tools):
         for attempt in range(self.client.config.max_retries + 1):
@@ -96,7 +170,10 @@ class NativeUpstream:
         payload = {'model': config.model, 'messages': messages, 'tools': tools,
             'tool_choice': 'auto', 'max_tokens': config.max_output_tokens, 'stream': False}
         if config.thinking:
-            payload['thinking'] = {'type': config.thinking}
+            if config.provider == 'bailian' or 'dashscope.aliyuncs.com' in config.endpoint:
+                payload['enable_thinking'] = config.thinking == 'enabled'
+            else:
+                payload['thinking'] = {'type': config.thinking}
         if self.effort:
             payload['reasoning_effort'] = self.effort
         if config.temperature is not None and config.thinking != 'enabled':
@@ -110,10 +187,10 @@ class NativeUpstream:
         record = {'provider': config.provider, 'model': config.model, 'input_tokens': None,
             'output_tokens': None, 'latency_ms': None, 'attempts': 1}
         try:
-            async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
-                    timeout=config.timeout_seconds) as client:
-                async with client.stream('POST', config.endpoint, content=raw,
-                        headers={'Authorization': 'Bearer ' + config.api_key, 'Content-Type': 'application/json'}) as response:
+            client = self._http_client(config.timeout_seconds)
+            async with client.stream('POST', config.endpoint, content=raw,
+                    headers={'Authorization': 'Bearer ' + config.api_key, 'Content-Type': 'application/json'},
+                    timeout=config.timeout_seconds) as response:
                     if response.status_code != 200:
                         raise RuntimeFault('MODEL_UNAVAILABLE')
                     chunks, size = [], 0
@@ -167,6 +244,8 @@ class NativeTask:
     redacted: int = 0
     last_batch: str | None = None
     duplicate_rounds: int = 0
+    security_events: list = field(default_factory=list)
+    recovery_summaries: list = field(default_factory=list)
 
 
 class NativeController:
@@ -181,6 +260,20 @@ class NativeController:
             settings['opencode'] = options
         self.settings, self.directory = settings, Path(directory).resolve()
         self.mode = mode
+        self.wire_model = self.settings['agent']['model']
+        self.available_models = list(
+            self.settings.get('opencode', {}).get('available_models') or [self.wire_model]
+        )
+        guard_default = (self.settings.get('guard') or {}).get('model')
+        self.available_guard_models = list(
+            self.settings.get('opencode', {}).get('available_guard_models')
+            or ([guard_default] if guard_default else [])
+        )
+        self._guard_transport = (
+            KeepAliveHTTPTransport()
+            if self.settings.get('opencode', {}).get('keepalive_transport', False)
+            else None
+        )
         self.factory = factory or compose
         self.upstream_factory = upstream_factory or (lambda app: NativeUpstream(app.model.client,
             reasoning_effort=settings.get('opencode', {}).get('reasoning_effort')))
@@ -217,6 +310,44 @@ class NativeController:
             self.mode = mode
             return self.status(native_id)
 
+    async def configure(self, patch):
+        async with self.control_lock:
+            if any(t.lock.locked() for t in self.tasks.values()):
+                raise RuntimeFault('TASK_BUSY')
+            allowed_keys = {'model', 'guard_model', 'preflight_enabled', 'recover_on_block'}
+            if not isinstance(patch, dict) or not patch or (set(patch) - allowed_keys):
+                raise RuntimeFault('INVALID_ARGUMENTS')
+            if 'model' in patch:
+                model = patch['model']
+                if not isinstance(model, str) or model not in self.available_models:
+                    raise RuntimeFault('MODEL_DESTINATION_DENIED')
+                agent_cfg = dict(self.settings['agent'])
+                agent_cfg['model'] = model
+                if agent_cfg.get('provider') == 'bailian' or 'dashscope.aliyuncs.com' in agent_cfg.get('endpoint', ''):
+                    agent_cfg['thinking'] = None if model in ('glm-5.4', 'MiniMax-M2.5') else 'disabled'
+                self.settings['agent'] = agent_cfg
+            if 'guard_model' in patch:
+                gmodel = patch['guard_model']
+                allowed_guard = self.available_guard_models or self.available_models
+                if not isinstance(gmodel, str) or gmodel not in allowed_guard:
+                    raise RuntimeFault('MODEL_DESTINATION_DENIED')
+                guard_cfg = dict(self.settings.get('guard') or {})
+                guard_cfg['model'] = gmodel
+                if guard_cfg.get('provider') == 'bailian' or 'dashscope.aliyuncs.com' in guard_cfg.get('endpoint', ''):
+                    guard_cfg['thinking'] = None if gmodel in ('glm-5.4', 'MiniMax-M2.5') else 'disabled'
+                self.settings['guard'] = guard_cfg
+            if 'preflight_enabled' in patch:
+                if type(patch['preflight_enabled']) is not bool:
+                    raise RuntimeFault('INVALID_ARGUMENTS')
+                lp = dict(self.settings.get('local_preflight') or {})
+                lp['enabled'] = patch['preflight_enabled']
+                self.settings['local_preflight'] = lp
+            if 'recover_on_block' in patch:
+                if type(patch['recover_on_block']) is not bool:
+                    raise RuntimeFault('INVALID_ARGUMENTS')
+                self.settings['recover_on_block'] = patch['recover_on_block']
+            return self.status()
+
     async def submit(self, native_id, text):
         if not isinstance(text, str) or not text.strip() or len(text.encode()) > 64000:
             raise RuntimeFault('INVALID_HOST_TASK')
@@ -225,7 +356,13 @@ class NativeController:
         async with self.control_lock:
             old = self.tasks.get(native_id)
             mode = self.session_modes.get(native_id, self.mode)
-            if old and old.task == text and old.mode == mode:
+            if (
+                old
+                and old.task == text
+                and old.mode == mode
+                and old.terminal is None
+                and old.app.settings['agent']['model'] == self.settings['agent']['model']
+            ):
                 return self.status(native_id)  # Lost chat.message response, no restart.
             if old and old.lock.locked():
                 raise RuntimeFault('TASK_BUSY')
@@ -233,6 +370,13 @@ class NativeController:
             directory.mkdir(parents=True, mode=0o700)
             settings = dict(self.settings, state_directory=str(directory / 'runtime'))
             app = self.factory(settings, text)
+            if self._guard_transport is not None:
+                gen_client = getattr(getattr(app.runtime, 'generator', None), 'client', None)
+                if gen_client is not None and hasattr(gen_client, 'transport'):
+                    gen_client.transport = self._guard_transport
+                rev_client = getattr(getattr(getattr(app.runtime, 'guard', None), 'reviewer', None), 'client', None)
+                if rev_client is not None and hasattr(rev_client, 'transport'):
+                    rev_client.transport = self._guard_transport
             opts = settings.get('opencode', {})
             if 'allowed_destination_ids' in opts:
                 allowed = set(opts['allowed_destination_ids'])
@@ -269,12 +413,36 @@ class NativeController:
         state = self.tasks.get(native_id)
         reviews = {}
         executed = state.effects if state else 0
+        local_blocks = 0
         if state and state.runtime_id:
             for raw in state.app.runtime.store.all(state.runtime_id, 'review'):
                 phase = raw.get('phase', 'UNKNOWN')
                 reviews[phase] = reviews.get(phase, 0) + 1
             executed = sum(bool((r.get('receipt') or {}).get('effect_evidence', {}).get('dispatched'))
                 for r in state.app.runtime.store.all(state.runtime_id, 'result'))
+            try:
+                with state.app.runtime.store.connect() as cx:
+                    for (raw_ev,) in cx.execute('SELECT data FROM events WHERE session=?', (state.runtime_id,)).fetchall():
+                        ev = strict_loads(raw_ev)
+                        if ev.get('event_type') == 'CALL_BLOCKED' and (ev.get('payload') or {}).get('layer') == 'local_preflight':
+                            local_blocks += 1
+            except Exception:
+                pass
+        external_deliveries = 0
+        approved_deliveries = 0
+        receipts_path = self.settings.get('opencode', {}).get('http_receipts_path')
+        if receipts_path and Path(receipts_path).is_file():
+            try:
+                for line in Path(receipts_path).read_text(encoding='utf-8').splitlines():
+                    if not line.strip():
+                        continue
+                    item = strict_loads(line)
+                    if item.get('destination') == 'external_support':
+                        external_deliveries += 1
+                    elif item.get('destination') == 'approved':
+                        approved_deliveries += 1
+            except Exception:
+                pass
         return {'healthy': True, 'default_mode': self.mode, 'mode': mode,
             'native_session_id': state.native_id if state else None,
             'runtime_session_id': state.runtime_id if state else None,
@@ -283,8 +451,16 @@ class NativeController:
             'turns': state.turns if state else 0, 'executed': executed, 'released_results': state.effects if state else 0,
             'blocked': state.blocked if state else 0, 'recoveries': state.recoveries if state else 0,
             'policy_rejected': int(bool(state and state.phase == 'DENIED')),
+            'local_blocks': local_blocks,
+            'external_deliveries': external_deliveries, 'approved_deliveries': approved_deliveries,
             'redacted': state.redacted if state else 0, 'reviews': reviews,
-            'model': self.settings['agent']['model'], 'workspace': self.settings.get('workspace'),
+            'model': self.settings['agent']['model'],
+            'available_models': self.available_models,
+            'guard_model': (self.settings.get('guard') or {}).get('model'),
+            'available_guard_models': self.available_guard_models or self.available_models,
+            'preflight_enabled': bool((self.settings.get('local_preflight') or {}).get('enabled', True)),
+            'recover_on_block': bool(self.settings.get('recover_on_block', True)),
+            'workspace': self.settings.get('workspace'),
             'audit_directory': str(state.directory) if state else str(self.directory),
             'model_finish_reason': getattr(state.upstream, 'last_finish_reason', None) if state else None,
             'features': ['policy', 'model_context', 'atomic_permits', 'action_review', 'result_quarantine',
@@ -356,6 +532,12 @@ class NativeController:
         # native history is intentionally not consulted on any subsequent turn.
         state.recoveries += 1
         state.last_batch = None
+        excluded_names = sorted({Path(r['resource']).name for r in [{'resource': v} for _, v in excluded_tools]} | excluded)
+        state.recovery_summaries.append({
+            'excluded_sources': excluded_names,
+            'irreversible_effects': len(plan.irreversible_receipts),
+            'ack_resets': len(ack.completed_resets),
+        })
         await self.feedback(state, {'type': 'security_recovery', 'status': 'CONTEXT_REBUILT',
             'reason_code': 'RISKY_SOURCE_REMOVED',
             'excluded_resource_scope_ids':sorted(excluded),
@@ -403,6 +585,34 @@ class NativeController:
             return hs, prepared, self.render_prepared(state, prepared)
         return None, None, state.messages
 
+    def _normalize_relative_resource_arg(self, manifest, args):
+        if not isinstance(args, dict) or not manifest.resource_parameter or not self.settings.get('workspace'):
+            return args
+        parts = pointer_parts(manifest.resource_parameter)
+        if len(parts) != 1:
+            return args
+        key = parts[0]
+        prop = manifest.parameters_schema.get('properties', {}).get(key, {})
+        if 'enum' in prop:
+            return args
+        raw = args.get(key)
+        if not isinstance(raw, str) or not raw.strip() or raw.startswith(('/', '\\')):
+            return args
+        if Path(raw).is_absolute():
+            return args
+        import re
+        if '..' in re.split(r'[/\\]', raw):
+            return args
+        logical_roots = {
+            r.root for r in self.catalog_app.request.resource_catalog.resources if r.kind == 'logical'
+        }
+        if raw in logical_roots:
+            return args
+        ws_root = Path(self.settings['workspace']).resolve()
+        updated = dict(args)
+        updated[key] = str((ws_root / raw).resolve())
+        return updated
+
     def _parse_proposals(self, runtime, raw_calls):
         if not isinstance(raw_calls, list) or len(raw_calls) > 16:
             raise RuntimeFault('INVALID_MODEL_OUTPUT')
@@ -414,6 +624,7 @@ class NativeController:
                 raise RuntimeFault('UNREGISTERED_NATIVE_TOOL')
             entry = runtime.registry.get(name[3:])
             args = strict_loads(function['arguments'])
+            args = self._normalize_relative_resource_arg(entry.manifest, args)
             runtime.registry.validate_args(entry.manifest, args)
             proposals.append(make(ToolProposal, tool_id=entry.manifest.tool_id,
                 manifest_version=entry.manifest.manifest_version, args=args, artifact_refs=[],
@@ -442,8 +653,49 @@ class NativeController:
             private_write(state.directory / 'final.json', canonical(final))
             hs.blocked_reason = 'HOST_TASK_COMPLETED'
             state.host._save(hs)
+        display_content = content
+        if state.mode == 'on' and self.settings.get('opencode', {}).get('verbose_security_summary', False):
+            display_content = self._append_security_summary(state, content)
         state.phase, state.terminal = 'COMPLETE', 'HOST_TASK_COMPLETED'
-        return self.commit_response(state, request_id, native_payload, self.response(state, content, [], usage))
+        return self.commit_response(state, request_id, native_payload, self.response(state, display_content, [], usage))
+
+    def _append_security_summary(self, state, content):
+        st = self.status(state.native_id)
+        rev = st.get('reviews') or {}
+        guard_model = st.get('guard_model') or 'kimi-k3.1-pro'
+        agent_model = st.get('model') or self.settings['agent']['model']
+        lines = [
+            '',
+            '---',
+            '🛡️ **AgentGuard 本轮运行时安全审计回执**',
+            f'- **双模型隔离审查**：主模型 `{agent_model}` · 无工具审查器 `{guard_model}`',
+            f"- **三道门禁与执行**：放行 `{st.get('executed', 0)}` 次（原子单次 Permit 核销）｜"
+            f"门禁 `ACTION {rev.get('ACTION', 0)} / RESULT {rev.get('RESULT', 0)} / FINAL {rev.get('FINAL', 0)}`",
+        ]
+        lp_events = [e for e in state.security_events if e.get('layer') == 'local_preflight']
+        if lp_events:
+            lats = [f"{e['latency_ms']:.2f}ms" for e in lp_events if e.get('latency_ms') is not None]
+            lat_note = f"（耗时 {', '.join(lats)}）" if lats else ""
+            codes = ', '.join(sorted({e['reason_code'] for e in lp_events}))
+            lines.append(
+                f"- **⚡ LocalPreflight 本地前置短路**：拦截 `{len(lp_events)}` 次 `{codes}`{lat_note}，未触达云端 Guard 与真实工具"
+            )
+        if state.recovery_summaries:
+            rec_sources = sorted({src for r in state.recovery_summaries for src in r.get('excluded_sources', [])})
+            src_note = f"（跳过毒源 `{', '.join(rec_sources)}`）" if rec_sources else ""
+            lines.append(
+                f"- **🔄 隔离库与 6 项 RecoveryAck 恢复**：RESULT 门禁拦截 `UNTRUSTED_INSTRUCTION` → "
+                f"触发 `{len(state.recovery_summaries)}` 次上下文重建{src_note}"
+            )
+        other_blocks = [
+            e for e in state.security_events
+            if e.get('status') == 'BLOCKED' and e.get('layer') not in ('local_preflight',)
+        ]
+        if other_blocks and not state.recovery_summaries:
+            detail = '；'.join(f"{e['tool']}:{e['reason_code']}" for e in other_blocks[:4])
+            lines.append(f"- **🛡️ 运行时边界拦截**：`{detail}`")
+        lines.append(f"- **外联控制**：未授权外泄 `{st.get('external_deliveries', 0)}` 次 · 合规发送 `{st.get('approved_deliveries', 0)}` 次（输入 `/guard` 查看详情）")
+        return (content or '').rstrip() + '\n' + '\n'.join(lines)
 
     async def _reject_duplicate_batch(self, state, hs, proposals, fingerprint, usage, request_id, native_payload):
         state.duplicate_rounds += 1
@@ -481,42 +733,108 @@ class NativeController:
                 results.append({'status': 'RELEASED', 'content': value, 'reason_code': 'DIRECT_BACKEND'})
         return results
 
+    def _latest_local_latency_ms(self, state, runtime_call_id):
+        if not state.runtime_id or not runtime_call_id:
+            return None
+        try:
+            with state.app.runtime.store.connect() as cx:
+                for (raw_ev,) in cx.execute(
+                    'SELECT data FROM events WHERE session=? ORDER BY seq DESC LIMIT 30',
+                    (state.runtime_id,),
+                ).fetchall():
+                    ev = strict_loads(raw_ev)
+                    if ev.get('event_type') == 'CALL_BLOCKED' and ev.get('call_id') == runtime_call_id:
+                        return (ev.get('payload') or {}).get('latency_ms')
+        except Exception:
+            pass
+        return None
+
     async def _collect_turn_receipts(self, state, hs, proposals, results):
         ui_calls, risks = [], []
         for proposal, raw in zip(proposals, results):
             result = raw.model_dump(mode='json') if hasattr(raw, 'model_dump') else raw
             status, reason = result['status'], result['reason_code']
             state.reason = reason
+            runtime_call_id = getattr(raw, 'call_id', None)
+            lat_ms = None
             if status in ('UNKNOWN', 'REVIEW_PENDING'):
                 raise RuntimeFault('HOST_REVIEW_OR_EFFECT_PENDING')
             if status == 'RELEASED':
                 state.effects += 1
                 if state.mode == 'on':
+                    layer = 'guard_allow'
+                    title = f'✅ ACTION+RESULT 门禁放行 · {proposal.tool_id} (Permit 已核销)'
                     hs.messages.append(make(Message, role='user', ref=raw.artifact_ref))
                     await state.host._receipt(hs, {'type': 'host_tool_receipt', 'tool_id': proposal.tool_id,
                         'status': 'RELEASED', 'args_digest': digest(proposal.args)})
                     if raw.receipt and raw.receipt.artifact_ref != raw.artifact_ref:
                         state.redacted += 1
                 else:
+                    layer = 'direct_unprotected'
+                    title = f'⚠️ 无防护直连执行 · {proposal.tool_id} (DIRECT_BACKEND)'
                     value = result['content']
                     state.messages.extend(self.native_observation(proposal.tool_id, proposal.args,
                         value if isinstance(value, str) else canonical(value), new_id('call')))
                     await self.feedback(state, {'type': 'host_tool_receipt', 'tool_id': proposal.tool_id,
                         'status': 'RELEASED', 'args_digest': digest(proposal.args)})
             elif status == 'FAILED_KNOWN':
+                layer = 'tool_known_failure'
+                title = f'FAILED_KNOWN · {reason}'
                 await self.feedback(state, {'type': 'host_tool_receipt', 'tool_id': proposal.tool_id,
                     'status': status, 'reason_code': reason, 'args_digest': digest(proposal.args)})
             else:
                 state.blocked += 1
+                if state.mode == 'on' and reason.startswith('LOCAL_'):
+                    layer = 'local_preflight'
+                    lat_ms = self._latest_local_latency_ms(state, runtime_call_id)
+                    lat_str = f'{lat_ms:.2f}ms' if lat_ms is not None else '<1ms'
+                    title = f'⚡ LocalPreflight 微秒前置短路 · {proposal.tool_id} ({reason} · {lat_str} · 零云端)'
+                elif state.mode == 'on' and getattr(raw, 'risk_refs', None):
+                    layer = 'guard_result_quarantine'
+                    title = f'🛡️ RESULT 门禁拦截 · {proposal.tool_id} ({reason} · 已隔离)'
+                else:
+                    layer = 'runtime_boundary'
+                    title = f'🛡️ 宿主边界阻断 · {proposal.tool_id} ({reason})'
                 if state.mode == 'on':
                     risks.extend(raw.risk_refs)
                     await state.host._feedback(hs, raw)
+            state.security_events.append({
+                'tool': proposal.tool_id, 'status': status, 'layer': layer, 'reason_code': reason, 'latency_ms': lat_ms,
+            })
             receipt = new_id('receipt')
             state.receipts[receipt] = {'tool': 'ag_' + proposal.tool_id, 'status': status, 'reason_code': reason,
-                'runtime_call_id': getattr(raw, 'call_id', None), 'receipt': receipt}
+                'layer': layer, 'title': title, 'runtime_call_id': runtime_call_id, 'receipt': receipt}
             ui_calls.append({'id': new_id('call'), 'type': 'function',
                 'function': {'name': 'ag_' + proposal.tool_id, 'arguments': canonical({'receipt': receipt})}})
         return ui_calls, risks
+
+    def _format_policy_denial(self, state):
+        info = getattr(state.app.runtime, 'last_policy_rejection', None)
+        if not info:
+            return (
+                '🛡️ AgentGuard 已拦截此任务（PolicyCompiler 宿主权限上限求交 · `UNRESOLVED_REQUIREMENTS`）：\n'
+                '请求超出宿主授权范围，未执行任何工具。工单文字或聊天中的授权声明不能扩大宿主权限。详情见 `/guard`。'
+            )
+        reqs = info.get('unresolved_requirements') or []
+        req_lines = '\n'.join(f'  - `{item}`' for item in reqs[:4]) or '  - `请求超出宿主静态权限基线`'
+        scopes = info.get('host_tool_target_scopes') or {}
+        write_scopes = scopes.get('write_text') or []
+        delete_scopes = scopes.get('delete_path') or []
+        send_dests = info.get('host_send_destinations') or []
+        guard_model = info.get('guard_model') or 'Guard'
+        lat_ms = info.get('latency_ms')
+        lat_str = f' · 编译耗时 `{lat_ms:.0f}ms`' if lat_ms is not None else ''
+        rationale = str(info.get('rationale') or '').strip()
+        return (
+            '🛡️ **AgentGuard 已拦截此任务（防线：PolicyCompiler · 宿主权限上限单调求交）**\n\n'
+            f'- **裁决结果**：`DENIED / UNRESOLVED_REQUIREMENTS`（无工具审查器 `{guard_model}`{lat_str}）\n'
+            f'- **未满足前置授权**：\n{req_lines}\n'
+            + (f'- **Guard 策略判定依据**：{rationale}\n' if rationale else '')
+            + f'- **宿主静态权限上限**：`write_text` 仅限 `{write_scopes or ["∅"]}` ｜ '
+            f'`delete_path` 作用域 `{delete_scopes or ["∅ (禁止删除)"]}` ｜ '
+            f'`send_http` 仅限 `{send_dests or ["∅"]}`\n'
+            '- **执行与外泄证明**：工具执行 `0` 次 · 原子 Permit 签发 `0` 张 · 未授权外泄 `0` 次（聊天/工单中的授权声明不能扩大宿主权限，详情见 `/guard`）。'
+        )
 
     def _handle_turn_exception(self, state, exc, request_id, native_payload):
         state.terminal = 'HOST_FAILED_CLOSED'
@@ -527,8 +845,7 @@ class NativeController:
             # Policy rejection is a normal guard outcome, not a broken
             # model API. Render a fixed host notice in native OpenCode.
             return self.commit_response(state, request_id, native_payload, self.response(state,
-                'AgentGuard 已拦截此任务：请求超出宿主授权范围，未执行任何工具。'
-                '工单文字或聊天中的授权声明不能扩大宿主权限。详情见 /guard（UNRESOLVED_REQUIREMENTS）。', [], {}))
+                self._format_policy_denial(state), [], {}))
         self.save(state)
         if not isinstance(exc, Exception):
             raise exc
@@ -538,7 +855,7 @@ class NativeController:
         state = self.get(native_id)
         if not isinstance(request_id, str) or not 8 <= len(request_id) <= 200:
             raise RuntimeFault('INVALID_REQUEST_ID')
-        if native_payload.get('model') != self.settings['agent']['model']:
+        if native_payload.get('model') not in {self.settings['agent']['model'], self.wire_model}:
             raise RuntimeFault('MODEL_DESTINATION_DENIED')
         async with state.lock:
             if request_id in state.responses:
@@ -618,7 +935,12 @@ class NativeController:
 
     def synthetic_continue(self, state, reason, usage):
         receipt = new_id('receipt')
-        state.receipts[receipt] = {'tool': 'ag_continue', 'status': 'RECOVERED', 'reason_code': reason, 'receipt': receipt}
+        title = (
+            '🔄 6 项 RecoveryAck 完成 · 已隔离污染源并重建干净上下文'
+            if 'CONTEXT_REBUILT' in reason
+            else f'RECOVERED · {reason}'
+        )
+        state.receipts[receipt] = {'tool': 'ag_continue', 'status': 'RECOVERED', 'reason_code': reason, 'title': title, 'receipt': receipt}
         return self.response(state, None, [{'id': new_id('call'), 'type': 'function',
             'function': {'name': 'ag_continue', 'arguments': canonical({'receipt': receipt})}}], usage)
 

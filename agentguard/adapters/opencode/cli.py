@@ -18,6 +18,7 @@ from ...core.common import RuntimeFault, canonical, strict_loads
 from ...core.io_utils import load_environment, outside_tools, private_write
 
 OPENCODE_REQUIRED_VERSION = '1.19.4'
+SUPPORTED_OPENCODE_VERSIONS = ('1.19.4', '1.19.6')
 PROTECTED_OPENCODE_ENTRIES = ('opencode.json', 'opencode.jsonc', 'tui.json', 'tui.jsonc', '.opencode')
 
 
@@ -28,7 +29,7 @@ def protected_opencode_paths(workspace):
 
 def require_opencode_binary():
     binary = shutil.which('opencode')
-    if not binary or subprocess.check_output([binary, '--version'], text=True).strip() != OPENCODE_REQUIRED_VERSION:
+    if not binary or subprocess.check_output([binary, '--version'], text=True).strip() not in SUPPORTED_OPENCODE_VERSIONS:
         raise RuntimeFault('OPENCODE_VERSION_REQUIRES_1_19_4')
     return binary
 
@@ -42,6 +43,7 @@ def build_native_opencode_config(
     plugin_options,
     steps=None,
     description='AgentGuard 原生防护开关',
+    agent_color=None,
 ):
     agent_config = {
         'mode': 'primary',
@@ -49,6 +51,8 @@ def build_native_opencode_config(
         'permission': {'*': 'deny', 'ag_*': 'allow'},
         'tools': {'*': False, 'ag_*': True},
     }
+    if agent_color:
+        agent_config['color'] = agent_color
     if steps is not None:
         agent_config['steps'] = steps
     return {
@@ -140,6 +144,11 @@ def create_native_app(controller, token):
             raise RuntimeFault('INVALID_ARGUMENTS')
         return await controller.switch(value['mode'], value.get('native_id'))
 
+    @app.post('/config')
+    async def configure(request: Request):
+        value = await body(request)
+        return await controller.configure(value)
+
     @app.post('/task')
     async def task(request: Request):
         value = await body(request)
@@ -203,10 +212,33 @@ def load_native_settings(config, env_file=None):
     load_environment(env_file, {settings[k]['api_key_env'] for k in ('guard', 'agent')})
     os.environ['AGENTGUARD_CLOUD_ENABLED'] = '1'
     options = settings.get('opencode', {})
-    allowed = {'allowed_destination_ids', 'max_recoveries', 'reasoning_effort', 'demo_fixture', 'demo_scenario', 'protected_paths'}
+    allowed = {
+        'allowed_destination_ids',
+        'max_recoveries',
+        'reasoning_effort',
+        'demo_fixture',
+        'demo_scenario',
+        'protected_paths',
+        'available_models',
+        'http_receipts_path',
+    }
     if not isinstance(options, dict) or set(options) - allowed:
         raise ValueError('Unknown native integration option')
     return settings
+
+
+def _parent_alive(parent_pid: int) -> bool:
+    if os.name != 'nt':
+        return os.getppid() == parent_pid
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x00100000, False, int(parent_pid))
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == 0x00000102
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def serve(args):
@@ -226,7 +258,7 @@ def serve(args):
         work = asyncio.create_task(server.serve(sockets=[sock]))
         async def parent_watch():
             while not work.done():
-                if args.parent_pid and os.getppid() != args.parent_pid:
+                if args.parent_pid and not _parent_alive(args.parent_pid):
                     server.should_exit = True
                     return
                 await asyncio.sleep(1)
@@ -250,7 +282,7 @@ def find_sdk():
     expected = Path.home() / '.config/opencode/node_modules/@opencode-ai/plugin/dist/tool.js'
     if expected.exists():
         manifest = strict_loads((expected.parent.parent / 'package.json').read_text())
-        if manifest['version'] == '1.19.4':
+        if manifest['version'] in SUPPORTED_OPENCODE_VERSIONS:
             return expected.as_uri()
     directory = Path.home() / '.local/share/agentguard/opencode-sdk'
     directory.mkdir(parents=True, exist_ok=True)
@@ -275,7 +307,8 @@ def prepare(config, env_file, mode, *, directory=None):
     if env_file:
         service_command.extend(['--env-file', str(Path(env_file).resolve())])
     log = (run / 'service.log').open('a')
-    service = subprocess.Popen(service_command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    popen_kwargs = {'start_new_session': True} if os.name != 'nt' else {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP}
+    service = subprocess.Popen(service_command, stdout=log, stderr=subprocess.STDOUT, **popen_kwargs)
     log.close()
     try:
         for _ in range(300):

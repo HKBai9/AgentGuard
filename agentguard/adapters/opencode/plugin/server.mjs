@@ -50,7 +50,7 @@ export default {
         async execute(args, context) {
           const value = await rpc("/receipt", { native_id: context.sessionID, tool: entry.name, receipt: args.receipt })
           return {
-            title: `${value.status} · ${value.reason_code}`,
+            title: value.title || `${value.status} · ${value.reason_code}`,
             output: JSON.stringify(value),
             metadata: { agentguard: true, status: value.status, reason_code: value.reason_code },
           }

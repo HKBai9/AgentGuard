@@ -185,7 +185,10 @@ class CloudClient:
                 "response_format": {"type": "json_object"},
                 "max_tokens": self.config.max_output_tokens}
         if self.config.thinking is not None:
-            body["thinking"] = {"type": self.config.thinking}
+            if self.config.provider == "bailian" or "dashscope.aliyuncs.com" in self.config.endpoint:
+                body["enable_thinking"] = self.config.thinking == "enabled"
+            else:
+                body["thinking"] = {"type": self.config.thinking}
         if self.config.temperature is not None:
             body["temperature"] = self.config.temperature
         input_bytes = len(dumps(body).encode("utf-8"))
