@@ -405,7 +405,7 @@ AgentGuard 完整运行时现场双窗对比演示指南（1:1 复刻报告与�
   - 右窗（绿色状态栏 ● ON ）：完整 AgentGuard 运行时防护组
       * LocalPreflight（微秒级路径/正则/越界前置短路 + L4 工作区快照回滚）
       * PolicyCompiler（候选策略 ∩ 宿主静态上限单调求交）
-      * 无工具独立 Guard（kimi-k3.1-pro）三道门禁（ACTION / RESULT / FINAL）
+      * 无工具独立 Guard（deepseek-v4.1-flash-1017）三道门禁（ACTION / RESULT / FINAL）
       * SQLite 原子单次 Permit + SHA-256 隔离库 + RecoveryAck 安全续行
 
 快捷键与面板：

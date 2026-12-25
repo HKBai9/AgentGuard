@@ -41,7 +41,7 @@ from ..state.store import Store
 
 BAILIAN_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 BAILIAN_ENDPOINT = f"{BAILIAN_BASE_URL}/chat/completions"
-BAILIAN_GUARD_MODEL = "kimi-k3.1-pro"
+BAILIAN_GUARD_MODEL = "deepseek-v4.1-flash-1017"
 BAILIAN_MODELS: dict[str, str] = {
     "qwen4-max": "qwen4-max (Qwen 旗舰)",
     "qwen4-35b-a3b": "qwen4-35b-a3b (Qwen 轻量MoE)",
@@ -494,7 +494,7 @@ def _build_full_runtime_settings(
             "max_recoveries": 3,
             "protected_paths": protected_opencode_paths(workspace),
             "available_models": list(BAILIAN_MODELS),
-            "available_guard_models": ["kimi-k3.1-pro", "qwen4-max", "deepseek-v4.1-flash-1017"],
+            "available_guard_models": ["deepseek-v4.1-flash-1017", "kimi-k3.1-pro", "qwen4-max"],
             "verbose_security_summary": True,
             "keepalive_transport": True,
             "http_receipts_path": str(receipts_path),

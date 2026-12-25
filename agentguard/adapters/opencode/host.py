@@ -662,7 +662,7 @@ class NativeController:
     def _append_security_summary(self, state, content):
         st = self.status(state.native_id)
         rev = st.get('reviews') or {}
-        guard_model = st.get('guard_model') or 'kimi-k3.1-pro'
+        guard_model = st.get('guard_model') or 'deepseek-v4.1-flash-1017'
         agent_model = st.get('model') or self.settings['agent']['model']
         lines = [
             '',

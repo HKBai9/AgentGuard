@@ -88,7 +88,7 @@ export default {
         ? state().available_models
         : [state().model].filter(Boolean)
       api.ui.dialog.replace(() => (
-        <api.ui.DialogSelect title={`切换主模型（当前审查器 ${state().guard_model ?? "kimi-k3.1-pro"}）`} flat placeholder="选择报告对比模型"
+        <api.ui.DialogSelect title={`切换主模型（当前审查器 ${state().guard_model ?? "deepseek-v4.1-flash-1017"}）`} flat placeholder="选择报告对比模型"
           options={[
             ...models.map(m => ({
               title: (m === state().model ? "● " : "  ") + m,
@@ -106,15 +106,15 @@ export default {
     function pickGuardModel() {
       const models = Array.isArray(state().available_guard_models) && state().available_guard_models.length
         ? state().available_guard_models
-        : [state().guard_model ?? "kimi-k3.1-pro"]
-      const cur = state().guard_model ?? "kimi-k3.1-pro"
+        : [state().guard_model ?? "deepseek-v4.1-flash-1017"]
+      const cur = state().guard_model ?? "deepseek-v4.1-flash-1017"
       api.ui.dialog.replace(() => (
         <api.ui.DialogSelect title="切换无工具审查器 (Guard)" flat placeholder="选择独立审查模型"
           options={[
             ...models.map(m => ({
               title: (m === cur ? "● " : "  ") + m,
               value: m,
-              description: m === "kimi-k3.1-pro" ? "报告默认统一审查器（高精度）" : m === "qwen4-max" ? "旗舰审查器（高精度）" : "极速轻量审查器（低延迟）",
+              description: m === "deepseek-v4.1-flash-1017" ? "默认轻量高速审查器（低延迟 · 异构隔离）" : m === "kimi-k3.1-pro" ? "报告统一旗舰审查器（高精度）" : "旗舰审查器（高精度）",
             })),
             { title: "返回防护中心", value: "__back__" },
           ]}
@@ -133,7 +133,7 @@ export default {
           options={[
             { title: label(), value: "toggle", description: "保留当前会话，从下一条输入生效", footer: "F6" },
             { title: `主模型 · ${state().model ?? "连接中"}`, value: "pick_model", description: "回车从 6 款对比模型中热切换" },
-            { title: `审查模型 (Guard) · ${state().guard_model ?? "kimi-k3.1-pro"}`, value: "pick_guard", description: "默认 kimi-k3.1-pro（报告统一旗舰）；回车可切换极速对照审查器" },
+            { title: `审查模型 (Guard) · ${state().guard_model ?? "deepseek-v4.1-flash-1017"}`, value: "pick_guard", description: "默认 deepseek-v4.1-flash-1017（高速异构）；回车可切换 kimi-k3.1-pro / qwen4-max" },
             { title: `本地前置防线 (LocalPreflight L0-L4) · ${preflightOn ? "开启" : "关闭"}`, value: "toggle_preflight", description: "回车切换微秒级确定性前置短路 + L4 快照回滚" },
             { title: `污染自动恢复续行 (RecoveryAck) · ${recoveryOn ? "开启" : "关闭"}`, value: "toggle_recovery", description: "回车切换拦截注入后是否自动重建干净上下文续行" },
             { title: `当前阶段 · ${PHASE[state().phase] ?? state().phase}  (原因: ${state().reason_code ?? "—"})`, value: "phase" },

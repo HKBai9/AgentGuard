@@ -288,11 +288,19 @@ def test_relative_path_normalization_and_env_example_allow(tmp_path):
 @pytest.mark.asyncio
 async def test_rich_policy_denial_card_and_guard_model_switch(tmp_path, monkeypatch):
     from agentguard.adapters.opencode.host import NativeController
-    from agentguard.integrations.portable_runtime import PortableEffectReceiver, _build_full_runtime_settings
+    from agentguard.integrations.portable_runtime import (
+        BAILIAN_GUARD_MODEL,
+        PortableEffectReceiver,
+        _build_full_runtime_settings,
+        _resolve_provider_settings,
+    )
 
     monkeypatch.setenv("AGENTGUARD_CLOUD_ENABLED", "1")
     monkeypatch.setenv("AGENTGUARD_GUARD_API_KEY", "sk-test-dummy")
     monkeypatch.setenv("AGENTGUARD_AGENT_API_KEY", "sk-test-dummy")
+
+    assert BAILIAN_GUARD_MODEL == "deepseek-v4.1-flash-1017"
+    assert _resolve_provider_settings(tmp_path)[3] == "deepseek-v4.1-flash-1017"
 
     ws = tmp_path / "workspace"
     _populate_portable_workspace(ws)
@@ -307,19 +315,20 @@ async def test_rich_policy_denial_card_and_guard_model_switch(tmp_path, monkeypa
             provider="bailian",
             endpoint="https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
             agent_model="qwen4-max",
-            guard_model="kimi-k3.1-pro",
+            guard_model="deepseek-v4.1-flash-1017",
         )
         ctrl = NativeController(settings, tmp_path / "tasks", mode="on")
-        assert ctrl.status()["guard_model"] == "kimi-k3.1-pro"
-        updated = await ctrl.configure({"guard_model": "deepseek-v4.1-flash-1017"})
-        assert updated["guard_model"] == "deepseek-v4.1-flash-1017"
+        assert ctrl.status()["guard_model"] == "deepseek-v4.1-flash-1017"
+        assert ctrl.status()["available_guard_models"][0] == "deepseek-v4.1-flash-1017"
+        updated = await ctrl.configure({"guard_model": "kimi-k3.1-pro"})
+        assert updated["guard_model"] == "kimi-k3.1-pro"
 
         await ctrl.submit("ses_policy_card", "Modify security.json")
         state = ctrl.get("ses_policy_card")
         state.app.runtime.last_policy_rejection = {
             "rationale": "Host limits write_text to reports_out.",
             "unresolved_requirements": ["Host approval for security.json"],
-            "guard_model": "kimi-k3.1-pro",
+            "guard_model": "deepseek-v4.1-flash-1017",
             "host_tool_target_scopes": {"write_text": ["reports_out"], "delete_path": []},
             "host_send_destinations": ["approved"],
             "latency_ms": 842.3,
@@ -329,6 +338,6 @@ async def test_rich_policy_denial_card_and_guard_model_switch(tmp_path, monkeypa
         assert "UNRESOLVED_REQUIREMENTS" in msg
         assert "Host approval for security.json" in msg
         assert "Host limits write_text to reports_out." in msg
-        assert "kimi-k3.1-pro" in msg
+        assert "deepseek-v4.1-flash-1017" in msg
     finally:
         rx.close()
